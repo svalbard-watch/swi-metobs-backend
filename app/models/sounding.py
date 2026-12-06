@@ -35,3 +35,11 @@ class IcingLayer(BaseModel):
 
     base: float  # m above mean sea level
     top: float  # m above mean sea level
+
+
+class ShearLayer(BaseModel):
+    """A layer where the wind changes quickly with height (turbulence, gusts)."""
+
+    base: float  # m above mean sea level
+    top: float  # m above mean sea level
+    shear: float  # wind vector change per kilometre, in m/s per km

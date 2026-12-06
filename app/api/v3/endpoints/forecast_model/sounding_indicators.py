@@ -8,7 +8,7 @@ import numpy as np
 from metpy.calc import ccl, lcl
 from metpy.units import units
 
-from app.models.sounding import CloudLayer, IcingLayer, InversionLayer, ParcelLevels
+from app.models.sounding import CloudLayer, IcingLayer, InversionLayer, ParcelLevels, ShearLayer
 
 # Model levels are tight near the ground, so a weaker rise is numerical noise, not an inversion.
 MIN_INVERSION_STRENGTH = 0.5  # degC
@@ -18,6 +18,9 @@ CLOUDY_FRACTION = 50.0  # %
 
 # Cloud droplets stay liquid below 0 degC and freeze on contact until about -20 degC.
 ICING_TEMPERATURE_RANGE = (-20.0, 0.0)  # degC
+
+# Aviation calls 0.01 1/s (10 m/s per km) significant wind shear.
+SIGNIFICANT_SHEAR = 10.0  # m/s per km
 
 
 def freezing_levels(z: np.ndarray, temperature: np.ndarray) -> list[float]:
@@ -162,3 +165,39 @@ def icing_layers(
         IcingLayer(base=layer.base, top=layer.top)
         for layer in cloud_layers(z, cover, threshold)
     ]
+
+
+def wind_shear_layers(
+    z: np.ndarray,
+    wind_speed: np.ndarray,
+    wind_direction: np.ndarray,
+    threshold: float = SIGNIFICANT_SHEAR,
+) -> list[ShearLayer]:
+    """Layers where the wind vector changes by at least `threshold` m/s per km of height.
+
+    Speed (m/s) and direction (degrees the wind blows from) are turned into vector
+    components first, so a pure change of direction counts as shear too.
+    """
+    z = np.asarray(z, dtype=float)
+    speed = np.asarray(wind_speed, dtype=float)
+    direction = np.radians(np.asarray(wind_direction, dtype=float))
+    u = -speed * np.sin(direction)
+    v = -speed * np.cos(direction)
+
+    layers: list[ShearLayer] = []
+    start: int | None = None
+    peak = 0.0
+    for i in range(len(z)):
+        if i < len(z) - 1 and z[i + 1] > z[i]:
+            shear = float(np.hypot(u[i + 1] - u[i], v[i + 1] - v[i]) / (z[i + 1] - z[i]) * 1000)
+        else:
+            shear = 0.0
+        strong = bool(np.isfinite(shear) and shear >= threshold)
+        if strong and start is None:
+            start, peak = i, shear
+        elif strong:
+            peak = max(peak, shear)
+        elif start is not None:
+            layers.append(ShearLayer(base=float(z[start]), top=float(z[i]), shear=round(peak, 1)))
+            start = None
+    return layers

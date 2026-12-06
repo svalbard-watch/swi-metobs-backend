@@ -9,6 +9,7 @@ from app.api.v3.endpoints.forecast_model.sounding_indicators import (
     icing_layers,
     inversions,
     parcel_levels,
+    wind_shear_layers,
 )
 
 
@@ -192,3 +193,34 @@ class TestIcingLayers:
         t = np.full(6, -8.0)
 
         assert icing_layers(self.Z, t, np.zeros(6)) == []
+
+
+class TestWindShearLayers:
+    Z = np.array([10.0, 500.0, 1000.0, 1500.0])
+
+    def test_speed_change_over_a_layer(self):
+        # 5 -> 15 m/s over the layer from 500 to 1000 m: 20 m/s per km.
+        speed = np.array([5.0, 5.0, 15.0, 15.0])
+        direction = np.full(4, 270.0)
+
+        [layer] = wind_shear_layers(self.Z, speed, direction)
+
+        assert (layer.base, layer.top) == (500.0, 1000.0)
+        assert layer.shear == pytest.approx(20.0)
+
+    def test_a_turn_of_the_wind_is_shear_even_at_constant_speed(self):
+        # West to east wind at 10 m/s over 500 m: the vector changes by 20 m/s, 40 m/s per km.
+        speed = np.full(4, 10.0)
+        direction = np.array([270.0, 270.0, 90.0, 90.0])
+
+        [layer] = wind_shear_layers(self.Z, speed, direction)
+
+        assert layer.shear == pytest.approx(40.0)
+
+    def test_steady_wind_has_no_shear(self):
+        assert wind_shear_layers(self.Z, np.full(4, 8.0), np.full(4, 200.0)) == []
+
+    def test_gentle_change_is_below_the_threshold(self):
+        speed = np.array([5.0, 6.0, 7.0, 8.0])
+
+        assert wind_shear_layers(self.Z, speed, np.full(4, 270.0)) == []
