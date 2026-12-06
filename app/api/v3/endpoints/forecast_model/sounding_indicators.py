@@ -8,13 +8,16 @@ import numpy as np
 from metpy.calc import ccl, lcl
 from metpy.units import units
 
-from app.models.sounding import CloudLayer, InversionLayer, ParcelLevels
+from app.models.sounding import CloudLayer, IcingLayer, InversionLayer, ParcelLevels
 
 # Model levels are tight near the ground, so a weaker rise is numerical noise, not an inversion.
 MIN_INVERSION_STRENGTH = 0.5  # degC
 
 # A model level counts as cloudy from this cover on.
 CLOUDY_FRACTION = 50.0  # %
+
+# Cloud droplets stay liquid below 0 degC and freeze on contact until about -20 degC.
+ICING_TEMPERATURE_RANGE = (-20.0, 0.0)  # degC
 
 
 def freezing_levels(z: np.ndarray, temperature: np.ndarray) -> list[float]:
@@ -142,3 +145,20 @@ def parcel_levels(
         if result.ccl is not None and np.isfinite(t_con.m):
             result.convective_temperature = round(float(t_con.m), 1)
     return result
+
+
+def icing_layers(
+    z: np.ndarray,
+    temperature: np.ndarray,
+    cloud_fraction: np.ndarray,
+    threshold: float = CLOUDY_FRACTION,
+) -> list[IcingLayer]:
+    """Cloud layers whose temperature lies in the supercooled range (-20 to 0 degC)."""
+    t = np.asarray(temperature, dtype=float)
+    cold, warm = ICING_TEMPERATURE_RANGE
+    supercooled = (t >= cold) & (t <= warm)
+    cover = np.where(supercooled, np.asarray(cloud_fraction, dtype=float), 0.0)
+    return [
+        IcingLayer(base=layer.base, top=layer.top)
+        for layer in cloud_layers(z, cover, threshold)
+    ]

@@ -28,3 +28,10 @@ class ParcelLevels(BaseModel):
     lcl: Optional[float] = None  # lifting condensation level, m above mean sea level
     ccl: Optional[float] = None  # convective condensation level, m above mean sea level
     convective_temperature: Optional[float] = None  # tcon, degC
+
+
+class IcingLayer(BaseModel):
+    """Cloud of supercooled droplets, where aircraft, drones and masts can ice up."""
+
+    base: float  # m above mean sea level
+    top: float  # m above mean sea level

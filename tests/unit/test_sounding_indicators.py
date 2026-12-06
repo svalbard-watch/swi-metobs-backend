@@ -6,6 +6,7 @@ from app.models.sounding import ParcelLevels
 from app.api.v3.endpoints.forecast_model.sounding_indicators import (
     cloud_layers,
     freezing_levels,
+    icing_layers,
     inversions,
     parcel_levels,
 )
@@ -172,3 +173,22 @@ class TestParcelLevels:
         t[0] = np.nan
 
         assert parcel_levels(self.Z, self.P, t, self.TD) == ParcelLevels()
+
+
+class TestIcingLayers:
+    Z = np.array([10.0, 500.0, 1000.0, 1500.0, 2500.0, 4000.0])
+
+    def test_only_cloud_in_the_supercooled_range_counts(self):
+        #               warm   cold    cold   cold    too cold
+        t = np.array([5.0, 1.0, -4.0, -10.0, -25.0, -40.0])
+        cloud = np.array([100.0, 100.0, 100.0, 100.0, 100.0, 0.0])
+
+        [layer] = icing_layers(self.Z, t, cloud)
+
+        assert layer.base == pytest.approx(750.0)  # halfway between 500 (1 degC) and 1000
+        assert layer.top == pytest.approx(2000.0)  # halfway between 1500 and 2500 (-25 degC)
+
+    def test_clear_air_does_not_ice(self):
+        t = np.full(6, -8.0)
+
+        assert icing_layers(self.Z, t, np.zeros(6)) == []
