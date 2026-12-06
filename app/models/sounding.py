@@ -9,3 +9,12 @@ class InversionLayer(BaseModel):
     strength: float  # temperature rise across the layer, in degC
     surface_based: bool  # the layer starts at the lowest model level
 
+
+
+class CloudLayer(BaseModel):
+    """A band of cloudy model levels."""
+
+    base: float  # m above mean sea level
+    top: float  # m above mean sea level
+    max_fraction: float  # largest cloud cover found in the layer, in %
+    surface_based: bool  # the layer reaches the lowest model level (fog)

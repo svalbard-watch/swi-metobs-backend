@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from app.api.v3.endpoints.forecast_model.sounding_indicators import (
+    cloud_layers,
     freezing_levels,
     inversions,
 )
@@ -89,3 +90,50 @@ class TestInversions:
         layers = inversions(z, t)
 
         assert [(l.base, l.top) for l in layers] == [(0.0, 100.0), (300.0, 400.0)]
+
+
+class TestCloudLayers:
+    Z = np.array([10.0, 100.0, 300.0, 600.0, 1000.0, 2000.0])
+
+    def test_edges_are_halfway_to_the_clear_levels(self):
+        fraction = np.array([0.0, 0.0, 80.0, 100.0, 0.0, 0.0])
+
+        [layer] = cloud_layers(self.Z, fraction)
+
+        assert layer.base == pytest.approx(200.0)  # between 100 and 300
+        assert layer.top == pytest.approx(800.0)  # between 600 and 1000
+        assert layer.max_fraction == 100.0
+        assert layer.surface_based is False
+
+    def test_fog_starts_at_the_lowest_level(self):
+        fraction = np.array([90.0, 70.0, 0.0, 0.0, 0.0, 0.0])
+
+        [layer] = cloud_layers(self.Z, fraction)
+
+        assert layer.base == 10.0
+        assert layer.top == pytest.approx(200.0)
+        assert layer.surface_based is True
+
+    def test_cloud_reaching_the_top_of_the_profile_ends_there(self):
+        fraction = np.array([0.0, 0.0, 0.0, 0.0, 60.0, 60.0])
+
+        [layer] = cloud_layers(self.Z, fraction)
+
+        assert layer.top == 2000.0
+
+    def test_clear_sky_and_thin_cover_give_no_layer(self):
+        assert cloud_layers(self.Z, np.zeros(6)) == []
+        assert cloud_layers(self.Z, np.full(6, 49.0)) == []
+
+    def test_separate_layers_are_kept_apart(self):
+        fraction = np.array([0.0, 100.0, 0.0, 0.0, 100.0, 0.0])
+
+        layers = cloud_layers(self.Z, fraction)
+
+        assert len(layers) == 2
+        assert layers[0].top < layers[1].base
+
+    def test_missing_cover_counts_as_clear(self):
+        fraction = np.array([np.nan, 100.0, np.nan, 0.0, 0.0, 0.0])
+
+        assert len(cloud_layers(self.Z, fraction)) == 1
