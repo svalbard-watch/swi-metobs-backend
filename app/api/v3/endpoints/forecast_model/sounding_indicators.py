@@ -1,12 +1,14 @@
 """Values derived from one vertical profile (freezing level, inversions, clouds, ...).
 
 Every function takes plain arrays ordered from the ground up: heights in m above
-mean sea level, temperatures in degC and cloud cover in %. They hold no state and never read the model.
+mean sea level, pressures in hPa, temperatures in degC and cloud cover in %. They hold no state and never read the model.
 """
 
 import numpy as np
+from metpy.calc import ccl, lcl
+from metpy.units import units
 
-from app.models.sounding import CloudLayer, InversionLayer
+from app.models.sounding import CloudLayer, InversionLayer, ParcelLevels
 
 # Model levels are tight near the ground, so a weaker rise is numerical noise, not an inversion.
 MIN_INVERSION_STRENGTH = 0.5  # degC
@@ -95,3 +97,48 @@ def cloud_layers(
             )
             start = None
     return layers
+
+
+def _height_at_pressure(z: np.ndarray, pressure: np.ndarray, target: float) -> float | None:
+    """Height of a pressure inside the profile (linear in ln p); None when it lies outside."""
+    if not (np.min(pressure) <= target <= np.max(pressure)):
+        return None
+    # Pressure falls with height, np.interp needs increasing x.
+    return float(np.interp(np.log(target), np.log(pressure)[::-1], z[::-1]))
+
+
+def parcel_levels(
+    z: np.ndarray,
+    pressure: np.ndarray,
+    temperature: np.ndarray,
+    dew_point: np.ndarray,
+) -> ParcelLevels:
+    """LCL, CCL and convective temperature of the air at the lowest level.
+
+    LCL: height where that air, lifted dry-adiabatically, becomes saturated.
+    CCL: height where the profile's own dew point line meets the temperature curve,
+    i.e. where cumulus would form from surface heating. The convective temperature
+    (tcon) is the ground temperature that heating must reach for it to happen.
+    """
+    z = np.asarray(z, dtype=float)
+    p = np.asarray(pressure, dtype=float)
+    t = np.asarray(temperature, dtype=float)
+    td = np.asarray(dew_point, dtype=float)
+    if len(z) < 2 or np.isnan([p[0], t[0], td[0]]).any():
+        return ParcelLevels()
+
+    result = ParcelLevels()
+
+    p_lcl, _ = lcl(p[0] * units.hPa, t[0] * units.degC, td[0] * units.degC)
+    if np.isfinite(p_lcl.m):
+        result.lcl = _height_at_pressure(z, p, float(p_lcl.m))
+
+    try:
+        p_ccl, _, t_con = ccl(p * units.hPa, t * units.degC, td * units.degC)
+    except (ValueError, IndexError):
+        return result
+    if np.isfinite(p_ccl.m):
+        result.ccl = _height_at_pressure(z, p, float(p_ccl.m))
+        if result.ccl is not None and np.isfinite(t_con.m):
+            result.convective_temperature = round(float(t_con.m), 1)
+    return result

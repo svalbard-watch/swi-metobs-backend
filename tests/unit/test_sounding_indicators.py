@@ -1,10 +1,13 @@
 import numpy as np
 import pytest
 
+from app.models.sounding import ParcelLevels
+
 from app.api.v3.endpoints.forecast_model.sounding_indicators import (
     cloud_layers,
     freezing_levels,
     inversions,
+    parcel_levels,
 )
 
 
@@ -137,3 +140,35 @@ class TestCloudLayers:
         fraction = np.array([np.nan, 100.0, np.nan, 0.0, 0.0, 0.0])
 
         assert len(cloud_layers(self.Z, fraction)) == 1
+
+
+class TestParcelLevels:
+    # Surface air at 20 degC with a 10 degC dew point; temperature falls 6.5 degC/km and
+    # the dew point 2 degC/km, pressure follows an isothermal scale height of 8 km.
+    Z = np.array([0.0, 500.0, 1000.0, 1500.0, 2000.0, 3000.0, 4000.0, 6000.0])
+    P = 1000.0 * np.exp(-Z / 8000.0)
+    T = 20.0 - 6.5 * Z / 1000.0
+    TD = 10.0 - 2.0 * Z / 1000.0
+
+    def test_lcl_follows_the_125_metres_per_degree_rule_of_thumb(self):
+        result = parcel_levels(self.Z, self.P, self.T, self.TD)
+
+        assert result.lcl == pytest.approx(125 * (20 - 10), abs=100)
+
+    def test_ccl_is_above_the_lcl_and_needs_a_hotter_ground(self):
+        result = parcel_levels(self.Z, self.P, self.T, self.TD)
+
+        assert result.ccl is not None and result.lcl is not None
+        assert result.ccl > result.lcl
+        assert result.convective_temperature > self.T[0]
+
+    def test_saturated_ground_puts_the_lcl_at_the_ground(self):
+        result = parcel_levels(self.Z, self.P, self.T, self.T)
+
+        assert result.lcl == pytest.approx(self.Z[0], abs=1.0)
+
+    def test_missing_ground_values_give_no_levels(self):
+        t = self.T.copy()
+        t[0] = np.nan
+
+        assert parcel_levels(self.Z, self.P, t, self.TD) == ParcelLevels()
