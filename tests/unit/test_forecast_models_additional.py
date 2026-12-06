@@ -188,9 +188,11 @@ class TestModelAromeArcticConnector:
         conn = ModelAromeArcticConnector()
         original_ds_grid = conn.ds_grid
         original_ds = conn.ds
+        original_times = conn._times
         yield conn
         conn.ds_grid = original_ds_grid
         conn.ds = original_ds
+        conn._times = original_times
 
     def test_check_grid_index_distance_tolerance_is_kilometers(self, connector):
         """Regression test: distance is computed in meters and must be
@@ -233,3 +235,125 @@ class TestModelAromeArcticConnector:
         assert result.get("done") is True, "close() appears to have deadlocked"
         assert connector.ds is None
         fake_ds.close.assert_called_once()
+
+    @pytest.fixture
+    def hourly(self, connector, monkeypatch):
+        """Six hourly steps of a one-point dataset; get_subset records what is read."""
+        from app.api.v3.endpoints.forecast_model.model_aa import (
+            ModelAromeArcticConnector,
+        )
+
+        times = np.datetime64("2026-12-06T00:00") + np.arange(6) * np.timedelta64(
+            1, "h"
+        )
+        connector.ds_grid = xr.Dataset({"x": ("x", [0.0]), "y": ("y", [0.0])})
+        connector.ds = xr.Dataset({"time": ("time", times)})
+        connector._times = times
+        reads = []
+
+        def get_subset(self, x, y, time, variables):
+            reads.append(time)
+
+        monkeypatch.setattr(ModelAromeArcticConnector, "get_subset", get_subset)
+        return reads
+
+    def test_cached_steps_are_known_without_waiting_for_the_connector_lock(
+        self, connector, hourly
+    ):
+        snapped = []
+        with connector._lock:  # a read in progress holds the lock
+            thread = threading.Thread(
+                target=lambda: snapped.append(
+                    connector.snap_time(datetime(2026, 12, 6, 2, 20))
+                )
+            )
+            thread.start()
+            thread.join(timeout=2)
+
+        assert snapped == [datetime(2026, 12, 6, 2)]
+
+    def test_snap_time_returns_the_nearest_forecast_step(self, connector, hourly):
+        assert connector.snap_time(datetime(2026, 12, 6, 2, 20)) == datetime(
+            2026, 12, 6, 2
+        )
+        assert connector.snap_time(datetime(2026, 12, 6, 2, 40)) == datetime(
+            2026, 12, 6, 3
+        )
+
+    def test_prefetch_reads_the_other_steps_nearest_first_ahead_before_behind(
+        self, connector, hourly
+    ):
+        connector.prefetch_around(
+            0.0, 0.0, datetime(2026, 12, 6, 2), frozenset({"v"})
+        ).join(timeout=5)
+
+        assert [t.hour for t in hourly] == [3, 1, 4, 0, 5]  # never the step itself
+
+    def test_prefetch_stops_after_the_requested_number_of_steps(
+        self, connector, hourly
+    ):
+        connector.prefetch_around(
+            0.0, 0.0, datetime(2026, 12, 6, 2), frozenset({"v"}), steps=2
+        ).join(timeout=5)
+
+        assert [t.hour for t in hourly] == [3, 1]
+
+    def test_a_newer_prefetch_takes_over_from_the_older_one(
+        self, connector, hourly, monkeypatch
+    ):
+        from app.api.v3.endpoints.forecast_model.model_aa import (
+            ModelAromeArcticConnector,
+        )
+
+        release = threading.Event()
+        first_read = threading.Event()
+        reads = []
+
+        def blocked(self, x, y, time, variables):
+            reads.append((x, time.hour))
+            first_read.set()
+            release.wait(timeout=5)
+
+        monkeypatch.setattr(ModelAromeArcticConnector, "get_subset", blocked)
+        old = connector.prefetch_around(0.0, 0.0, datetime(2026, 12, 6, 2), frozenset())
+        assert first_read.wait(timeout=5)
+        new = connector.prefetch_around(9.0, 0.0, datetime(2026, 12, 6, 2), frozenset())
+        release.set()
+        old.join(timeout=5)
+        new.join(timeout=5)
+
+        # The old prefetch finished the read it had started and then stopped.
+        assert [x for x, _ in reads].count(0.0) == 1
+        assert [x for x, _ in reads].count(9.0) == 5
+
+    def test_prefetch_waits_while_a_request_is_being_served(self, connector, hourly):
+        with connector.foreground():
+            thread = connector.prefetch_around(
+                0.0, 0.0, datetime(2026, 12, 6, 2), frozenset({"v"})
+            )
+            thread.join(timeout=0.3)
+            assert hourly == []  # paused behind the foreground request
+        thread.join(timeout=5)
+
+        assert len(hourly) == 5
+
+    def test_a_failed_prefetch_read_does_not_stop_the_others(
+        self, connector, hourly, monkeypatch
+    ):
+        from app.api.v3.endpoints.forecast_model.model_aa import (
+            ModelAromeArcticConnector,
+        )
+
+        reads = []
+
+        def flaky(self, x, y, time, variables):
+            reads.append(time.hour)
+            if time.hour == 3:
+                raise OSError("THREDDS hiccup")
+
+        monkeypatch.setattr(ModelAromeArcticConnector, "get_subset", flaky)
+        connector.prefetch_around(
+            0.0, 0.0, datetime(2026, 12, 6, 2), frozenset({"v"})
+        ).join(timeout=5)
+
+        assert reads == [3, 1, 4, 0, 5]

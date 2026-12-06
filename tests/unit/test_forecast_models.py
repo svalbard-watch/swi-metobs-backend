@@ -162,6 +162,123 @@ class TestModelAromeArctic:
         assert len(model.variables_surface) > 0
         assert len(model.variables_profile) > 0
 
+    def test_profile_pressure_is_converted_from_pa_to_hpa(self):
+        """The pressure profile variable returns the level pressure in hPa."""
+        import xarray as xr
+        from app.api.v3.endpoints.forecast_model.model_aa import ModelAromeArctic
+
+        model = ModelAromeArctic(longitude=15.6, latitude=78.2, time=datetime.now())
+        ds = xr.Dataset(
+            {
+                "air_pressure_ml": (
+                    ("hybrid",),
+                    np.array([30000.0, 85000.0, 101000.0]),
+                    {"units": "Pa"},
+                )
+            }
+        )
+
+        result = model._compute_variable_functions(ds, ["pressure"])
+
+        assert result["pressure"].values.tolist() == pytest.approx(
+            [300.0, 850.0, 1010.0]
+        )
+
+    def test_profile_cloud_water_adds_liquid_and_ice_in_g_per_kg(self):
+        import xarray as xr
+        from app.api.v3.endpoints.forecast_model.model_aa import ModelAromeArctic
+
+        model = ModelAromeArctic(longitude=15.6, latitude=78.2, time=datetime.now())
+        ds = xr.Dataset(
+            {
+                "mass_fraction_of_cloud_condensed_water_in_air_ml": (
+                    ("hybrid",),
+                    np.array([0.0, 0.0002]),
+                    {"units": "kg/kg"},
+                ),
+                "mass_fraction_of_cloud_ice_in_air_ml": (
+                    ("hybrid",),
+                    np.array([0.0001, 0.0003]),
+                    {"units": "kg/kg"},
+                ),
+            }
+        )
+
+        result = model._compute_variable_functions(ds, ["cloud_water"])
+
+        assert result["cloud_water"].values.tolist() == pytest.approx([0.1, 0.5])
+
+    def test_profile_passthrough_variables_keep_their_units(self):
+        import xarray as xr
+        from app.api.v3.endpoints.forecast_model.model_aa import ModelAromeArctic
+
+        model = ModelAromeArctic(longitude=15.6, latitude=78.2, time=datetime.now())
+        ds = xr.Dataset(
+            {
+                "cloud_area_fraction_ml": (
+                    ("hybrid",),
+                    np.array([0.0, 0.85]),
+                    {"units": "%"},
+                ),
+                "upward_air_velocity_ml": (
+                    ("hybrid",),
+                    np.array([-0.2, 0.4]),
+                    {"units": "m/s"},
+                ),
+                "turbulent_kinetic_energy_ml": (
+                    ("hybrid",),
+                    np.array([0.1, 1.5]),
+                    {"units": "m^2/s^2"},
+                ),
+            }
+        )
+
+        result = model._compute_variable_functions(
+            ds, ["cloud_fraction", "vertical_velocity", "turbulent_kinetic_energy"]
+        )
+
+        assert result["cloud_fraction"].values.tolist() == pytest.approx([0.0, 85.0])
+        assert result["vertical_velocity"].values.tolist() == pytest.approx([-0.2, 0.4])
+        assert result["turbulent_kinetic_energy"].values.tolist() == pytest.approx(
+            [0.1, 1.5]
+        )
+
+    def test_hybrid_levels_are_projected_to_height_with_the_hypsometric_equation(self):
+        """In an isothermal atmosphere z = R*T/g * ln(p_surface / p)."""
+        import xarray as xr
+        from app.api.v3.endpoints.forecast_model.model_aa import ModelAromeArctic
+
+        model = ModelAromeArctic(longitude=15.6, latitude=78.2, time=datetime.now())
+        temperature = 270.0
+        pressure = np.array(
+            [50000.0, 80000.0, 99000.0]
+        )  # top level first, as the model
+        ds = xr.Dataset(
+            {
+                "air_pressure_ml": (("hybrid",), pressure),
+                "air_temperature_ml": (("hybrid",), np.full(3, temperature)),
+                "air_temperature_0m": ((), temperature),
+                "surface_air_pressure": ((), 100000.0),
+            }
+        )
+
+        z = model._project_hybrid_pressure_levels(ds)["z"].values
+
+        scale_height = 287.0 * temperature / 9.81
+        assert z.tolist() == pytest.approx(
+            (scale_height * np.log(100000.0 / pressure)).tolist(), rel=1e-9
+        )
+        assert z[0] > z[1] > z[2] > 0
+
+    def test_hybrid_projection_requires_the_level_pressure(self):
+        import xarray as xr
+        from app.api.v3.endpoints.forecast_model.model_aa import ModelAromeArctic
+
+        model = ModelAromeArctic(longitude=15.6, latitude=78.2, time=datetime.now())
+
+        with pytest.raises(ValueError, match="air_pressure_ml"):
+            model._project_hybrid_pressure_levels(xr.Dataset())
+
     def test_model_arome_arctic_xy_conversion(self):
         """Test latitude/longitude to x/y conversion."""
         from app.api.v3.endpoints.forecast_model.model_aa import ModelAromeArctic
@@ -195,6 +312,11 @@ class TestModelAromeArctic:
         assert "dew_point_temperature" in ModelAromeArctic.variables_profile
         assert "relative_humidity" in ModelAromeArctic.variables_profile
         assert "specific_humidity" in ModelAromeArctic.variables_profile
+        assert "pressure" in ModelAromeArctic.variables_profile
+        assert "cloud_fraction" in ModelAromeArctic.variables_profile
+        assert "cloud_water" in ModelAromeArctic.variables_profile
+        assert "vertical_velocity" in ModelAromeArctic.variables_profile
+        assert "turbulent_kinetic_energy" in ModelAromeArctic.variables_profile
 
         # Test that each variable has required fields
         for var_name, var_info in ModelAromeArctic.variables_surface.items():

@@ -1,9 +1,14 @@
 from fastapi import APIRouter, HTTPException, Query, Response
 
 from app.api.v3.endpoints.forecast_model.model_aa import ModelAromeArctic
+from app.api.v3.endpoints.forecast_model.sounding import (
+    SOUNDING_VARIABLES,
+    build_sounding,
+)
 from app.utils.timeseries_formater import format_xarray_to_timeseries
 from app.utils.error import handle_processing_error
 
+from app.models.sounding import Sounding
 from app.models.forecast import (
     AvailableModelsResponse,
     ForecastModelInfo,
@@ -203,6 +208,50 @@ async def get_forecast_timeseries(
         lon=ds.longitude.values * 1e4,
     )
     return format_xarray_to_timeseries(ds, station_id=stid.replace(".", ""))
+
+
+@router.get("/{model}/sounding", response_model=Sounding)
+@cache_response(ttl=600)  # Cache for 10 minutes
+async def get_forecast_sounding(
+    model: str,
+    lat: float = Query(..., description="Latitude of the location"),
+    lon: float = Query(..., description="Longitude of the location"),
+    time: str = Query(..., description="Time of the sounding (ISO format)"),
+) -> Sounding:
+    """Vertical profile above a point with what it means: freezing level, inversions,
+    cloud and icing layers, wind shear, LCL, CCL and convective temperature.
+
+    The first request for a point reads the whole forecast once; asking for the other
+    forecast times of that point afterwards is served from memory.
+    """
+    if model not in FORECAST_MODELS:
+        raise HTTPException(status_code=404, detail="Model not available")
+
+    parsed_time = _parse_utc(time, "time")
+    model_cls = FORECAST_MODELS[model](latitude=lat, longitude=lon, time=parsed_time)
+
+    try:
+        ds = model_cls.get_sounding(variable=list(SOUNDING_VARIABLES))
+    except ValueError as ve:
+        handle_processing_error(ve, status_code=400, details=str(ve))
+    except Exception as e:
+        handle_processing_error(
+            e, status_code=500, details="Error fetching forecast data"
+        )
+
+    if abs(ds.time.values - np.datetime64(parsed_time)) > FORECAST_TIME_TOLERANCE:
+        raise HTTPException(
+            status_code=404,
+            detail="The requested time is not available in the latest forecast.",
+        )
+
+    # The requested frame is ready: read the neighbouring steps while the user looks at it.
+    model_cls.prefetch_sounding(variable=list(SOUNDING_VARIABLES))
+
+    sounding_id = "forecast_{model}_sounding_{lat:.0f}_{lon:.0f}".format(
+        model=model, lat=lat * 1e4, lon=lon * 1e4
+    )
+    return build_sounding(ds, sounding_id.replace(".", ""), lat, lon)
 
 
 @router.get("/{model}/{ftype}")
