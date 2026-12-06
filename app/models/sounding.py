@@ -15,7 +15,6 @@ class InversionLayer(BaseModel):
     surface_based: bool  # the layer starts at the lowest model level
 
 
-
 class CloudLayer(BaseModel):
     """A band of cloudy model levels."""
 

@@ -243,7 +243,9 @@ class TestModelAromeArcticConnector:
             ModelAromeArcticConnector,
         )
 
-        times = np.datetime64("2026-12-06T00:00") + np.arange(6) * np.timedelta64(1, "h")
+        times = np.datetime64("2026-12-06T00:00") + np.arange(6) * np.timedelta64(
+            1, "h"
+        )
         connector.ds_grid = xr.Dataset({"x": ("x", [0.0]), "y": ("y", [0.0])})
         connector.ds = xr.Dataset({"time": ("time", times)})
         connector._times = times
@@ -287,7 +289,9 @@ class TestModelAromeArcticConnector:
 
         assert [t.hour for t in hourly] == [3, 1, 4, 0, 5]  # never the step itself
 
-    def test_prefetch_stops_after_the_requested_number_of_steps(self, connector, hourly):
+    def test_prefetch_stops_after_the_requested_number_of_steps(
+        self, connector, hourly
+    ):
         connector.prefetch_around(
             0.0, 0.0, datetime(2026, 12, 6, 2), frozenset({"v"}), steps=2
         ).join(timeout=5)
@@ -353,4 +357,3 @@ class TestModelAromeArcticConnector:
         ).join(timeout=5)
 
         assert reads == [3, 1, 4, 0, 5]
-

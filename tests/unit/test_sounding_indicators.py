@@ -94,7 +94,10 @@ class TestInversions:
 
         layers = inversions(z, t)
 
-        assert [(l.base, l.top) for l in layers] == [(0.0, 100.0), (300.0, 400.0)]
+        assert [(layer.base, layer.top) for layer in layers] == [
+            (0.0, 100.0),
+            (300.0, 400.0),
+        ]
 
 
 class TestCloudLayers:
@@ -186,8 +189,12 @@ class TestIcingLayers:
 
         [layer] = icing_layers(self.Z, t, cloud)
 
-        assert layer.base == pytest.approx(750.0)  # halfway between 500 (1 degC) and 1000
-        assert layer.top == pytest.approx(2000.0)  # halfway between 1500 and 2500 (-25 degC)
+        assert layer.base == pytest.approx(
+            750.0
+        )  # halfway between 500 (1 degC) and 1000
+        assert layer.top == pytest.approx(
+            2000.0
+        )  # halfway between 1500 and 2500 (-25 degC)
 
     def test_clear_air_does_not_ice(self):
         t = np.full(6, -8.0)

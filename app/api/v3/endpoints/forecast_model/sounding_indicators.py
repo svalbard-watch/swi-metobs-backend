@@ -8,7 +8,13 @@ import numpy as np
 from metpy.calc import ccl, lcl
 from metpy.units import units
 
-from app.models.sounding import CloudLayer, IcingLayer, InversionLayer, ParcelLevels, ShearLayer
+from app.models.sounding import (
+    CloudLayer,
+    IcingLayer,
+    InversionLayer,
+    ParcelLevels,
+    ShearLayer,
+)
 
 # Model levels are tight near the ground, so a weaker rise is numerical noise, not an inversion.
 MIN_INVERSION_STRENGTH = 0.5  # degC
@@ -105,7 +111,9 @@ def cloud_layers(
     return layers
 
 
-def _height_at_pressure(z: np.ndarray, pressure: np.ndarray, target: float) -> float | None:
+def _height_at_pressure(
+    z: np.ndarray, pressure: np.ndarray, target: float
+) -> float | None:
     """Height of a pressure inside the profile (linear in ln p); None when it lies outside."""
     if not (np.min(pressure) <= target <= np.max(pressure)):
         return None
@@ -189,7 +197,9 @@ def wind_shear_layers(
     peak = 0.0
     for i in range(len(z)):
         if i < len(z) - 1 and z[i + 1] > z[i]:
-            shear = float(np.hypot(u[i + 1] - u[i], v[i + 1] - v[i]) / (z[i + 1] - z[i]) * 1000)
+            shear = float(
+                np.hypot(u[i + 1] - u[i], v[i + 1] - v[i]) / (z[i + 1] - z[i]) * 1000
+            )
         else:
             shear = 0.0
         strong = bool(np.isfinite(shear) and shear >= threshold)
@@ -198,6 +208,8 @@ def wind_shear_layers(
         elif strong:
             peak = max(peak, shear)
         elif start is not None:
-            layers.append(ShearLayer(base=float(z[start]), top=float(z[i]), shear=round(peak, 1)))
+            layers.append(
+                ShearLayer(base=float(z[start]), top=float(z[i]), shear=round(peak, 1))
+            )
             start = None
     return layers

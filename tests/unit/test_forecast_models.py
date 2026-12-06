@@ -215,8 +215,16 @@ class TestModelAromeArctic:
         model = ModelAromeArctic(longitude=15.6, latitude=78.2, time=datetime.now())
         ds = xr.Dataset(
             {
-                "cloud_area_fraction_ml": (("hybrid",), np.array([0.0, 0.85]), {"units": "%"}),
-                "upward_air_velocity_ml": (("hybrid",), np.array([-0.2, 0.4]), {"units": "m/s"}),
+                "cloud_area_fraction_ml": (
+                    ("hybrid",),
+                    np.array([0.0, 0.85]),
+                    {"units": "%"},
+                ),
+                "upward_air_velocity_ml": (
+                    ("hybrid",),
+                    np.array([-0.2, 0.4]),
+                    {"units": "m/s"},
+                ),
                 "turbulent_kinetic_energy_ml": (
                     ("hybrid",),
                     np.array([0.1, 1.5]),
@@ -242,7 +250,9 @@ class TestModelAromeArctic:
 
         model = ModelAromeArctic(longitude=15.6, latitude=78.2, time=datetime.now())
         temperature = 270.0
-        pressure = np.array([50000.0, 80000.0, 99000.0])  # top level first, as the model
+        pressure = np.array(
+            [50000.0, 80000.0, 99000.0]
+        )  # top level first, as the model
         ds = xr.Dataset(
             {
                 "air_pressure_ml": (("hybrid",), pressure),

@@ -67,15 +67,15 @@ class TestBuildSounding:
         assert (inversion.base, inversion.top, inversion.strength) == (10.0, 800.0, 5.0)
         assert inversion.surface_based is True
         assert len(indicators.cloud_layers) == 1
-        assert indicators.cloud_layers[0].base == pytest.approx(550.0)  # halfway between 300 (clear) and 800
+        assert indicators.cloud_layers[0].base == pytest.approx(
+            550.0
+        )  # halfway between 300 (clear) and 800
         assert indicators.parcel.lcl is not None
 
     def test_a_missing_value_is_left_out_of_the_level(self):
         temperature = [-30.0, -15.0, -6.0, -3.0, -5.0, np.nan]
 
-        sounding = build_sounding(
-            frame(air_temperature=temperature), "id", 78.2, 15.6
-        )
+        sounding = build_sounding(frame(air_temperature=temperature), "id", 78.2, 15.6)
 
         assert sounding.levels[0].air_temperature is None
         assert sounding.levels[0].pressure == 1000.0
@@ -151,9 +151,7 @@ class TestSoundingEndpoint:
         assert response.status_code == 404
 
     def test_rejects_an_unknown_model(self, client, model):
-        response = client.get(
-            "/v3/point-forecast/nope/sounding", params=self.query()
-        )
+        response = client.get("/v3/point-forecast/nope/sounding", params=self.query())
 
         assert response.status_code == 404
 
