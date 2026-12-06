@@ -233,3 +233,55 @@ class TestModelAromeArcticConnector:
         assert result.get("done") is True, "close() appears to have deadlocked"
         assert connector.ds is None
         fake_ds.close.assert_called_once()
+
+    @pytest.fixture
+    def column_source(self, connector):
+        """A tiny stand-in for the remote dataset, counting how often a column is read."""
+        from datetime import timedelta
+
+        connector.ds_grid = xr.Dataset(
+            {"x": ("x", [0.0, 2500.0]), "y": ("y", [0.0, 2500.0])}
+        )
+        connector.ds = xr.Dataset(
+            {"air_temperature_ml": (("time", "x", "y"), np.zeros((3, 2, 2)))}
+        )
+        original_columns, original_ttl = connector._columns, connector.COLUMN_TTL
+        original_size = connector.COLUMN_CACHE_SIZE
+        connector._columns = None
+        connector.COLUMN_TTL = timedelta(minutes=10)
+        yield connector
+        connector._columns, connector.COLUMN_TTL = original_columns, original_ttl
+        connector.COLUMN_CACHE_SIZE = original_size
+
+    def test_get_column_reads_the_whole_forecast_once_per_grid_point(
+        self, column_source
+    ):
+        variables = frozenset({"air_temperature_ml"})
+
+        first = column_source.get_column(0.0, 0.0, variables)
+        again = column_source.get_column(0.0, 0.0, variables)
+        other_point = column_source.get_column(2500.0, 0.0, variables)
+
+        assert first.sizes["time"] == 3  # every time step, not one frame
+        assert again is first
+        assert other_point is not first
+
+    def test_get_column_reads_again_after_the_ttl(self, column_source):
+        from datetime import timedelta
+
+        variables = frozenset({"air_temperature_ml"})
+        first = column_source.get_column(0.0, 0.0, variables)
+
+        column_source.COLUMN_TTL = timedelta(0)
+
+        assert column_source.get_column(0.0, 0.0, variables) is not first
+
+    def test_get_column_keeps_a_bounded_number_of_columns(self, column_source):
+        column_source.COLUMN_CACHE_SIZE = 1
+        variables = frozenset({"air_temperature_ml"})
+
+        column_source.get_column(0.0, 0.0, variables)
+        column_source.get_column(2500.0, 0.0, variables)
+
+        assert len(column_source._columns) == 1
+
