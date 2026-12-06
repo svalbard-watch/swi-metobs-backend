@@ -194,6 +194,26 @@ class ModelAromeArctic(WeatherModel):
 
         return ds[variable + ["z"]]
 
+    def get_sounding(self, variable: List[str]) -> xr.Dataset:
+        """Like get_profile, for the variables a sounding needs (see sounding.py)."""
+        variables_download = _select_variables(variable, self.variables_profile)
+        variables_download += [
+            v
+            for v in (
+                "air_temperature_ml",
+                "surface_air_pressure",
+                "air_pressure_ml",
+                "air_temperature_0m",
+            )
+            if v not in variables_download
+        ]
+
+        ds = self._get_ds(variables_download)
+        ds = self._project_hybrid_pressure_levels(ds)
+        ds = self._compute_variable_functions(ds, variable)
+
+        return ds[variable + ["z"]]
+
     def get_surface(self, variable: List[str]) -> StationTimeseries:
         variables_download = _select_variables(variable, self.variables_surface)
 
