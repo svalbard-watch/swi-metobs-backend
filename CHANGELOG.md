@@ -1,5 +1,32 @@
 # Changelog
 
+## [3.5.0](https://github.com/svalbard-watch/swi-metobs-backend/compare/3.4.0...3.5.0) (2026-12-06)
+
+
+### Features
+
+* **forecast:** add a sounding endpoint with derived indicators ([202fbcb](https://github.com/svalbard-watch/swi-metobs-backend/commit/202fbcbded05399084d82efd9e3301cff1948a87))
+* **forecast:** add cloud, vertical velocity and turbulence to the profile ([71e90bd](https://github.com/svalbard-watch/swi-metobs-backend/commit/71e90bd66305b2113f1b429baa94faed27069727))
+* **forecast:** cache the whole forecast of a grid point in the connector ([7d20844](https://github.com/svalbard-watch/swi-metobs-backend/commit/7d208442221477166e102828f8ec68700b2d3665))
+* **forecast:** compute LCL, CCL and convective temperature ([1ef78af](https://github.com/svalbard-watch/swi-metobs-backend/commit/1ef78af631fb7c4f9a4856804094e4d103935d57))
+* **forecast:** expose pressure in the point-forecast profile ([2553d23](https://github.com/svalbard-watch/swi-metobs-backend/commit/2553d2359514f187e53ea9a9d9b68ca16458e69f))
+* **forecast:** find cloud layers in a profile ([dc32142](https://github.com/svalbard-watch/swi-metobs-backend/commit/dc32142976e0eea56c43fa1f487e2c7aa4b53c98))
+* **forecast:** find freezing levels and inversion layers in a profile ([891be4d](https://github.com/svalbard-watch/swi-metobs-backend/commit/891be4d4621168146900ce501335b820e9296526))
+* **forecast:** find layers of strong wind shear ([28bb2c2](https://github.com/svalbard-watch/swi-metobs-backend/commit/28bb2c2bdc7608286979dee51b9da7918371d7ec))
+* **forecast:** flag supercooled cloud layers where icing can occur ([b8c5842](https://github.com/svalbard-watch/swi-metobs-backend/commit/b8c584222f58c3ee2d367b31c3825c9936fa90ee))
+* **forecast:** prefetch the other steps of a sounding point in the background ([9423619](https://github.com/svalbard-watch/swi-metobs-backend/commit/94236192b889f5813f67d1c550dab824d844e810))
+* **forecast:** sounding endpoint with derived indicators ([8621c1f](https://github.com/svalbard-watch/swi-metobs-backend/commit/8621c1f42bcb3e0de663cd04dc22b72922cead40))
+
+
+### Bug Fixes
+
+* bump pandas from 3.1.0 to 3.1.1 in the minor-and-patch group across 1 directory ([8ac59cc](https://github.com/svalbard-watch/swi-metobs-backend/commit/8ac59cc525d42a7650bd25e81dc00bf4acac4ab8))
+
+
+### Reverts
+
+* **forecast:** drop the whole-forecast cache of a grid point ([547aabb](https://github.com/svalbard-watch/swi-metobs-backend/commit/547aabb5022e9559480beb4cca4b0522ec77523a))
+
 ## [3.4.0](https://github.com/svalbard-watch/swi-metobs-backend/compare/3.3.2...3.4.0) (2026-11-07)
 
 
