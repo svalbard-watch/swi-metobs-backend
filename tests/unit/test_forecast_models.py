@@ -235,6 +235,40 @@ class TestModelAromeArctic:
             [0.1, 1.5]
         )
 
+    def test_hybrid_levels_are_projected_to_height_with_the_hypsometric_equation(self):
+        """In an isothermal atmosphere z = R*T/g * ln(p_surface / p)."""
+        import xarray as xr
+        from app.api.v3.endpoints.forecast_model.model_aa import ModelAromeArctic
+
+        model = ModelAromeArctic(longitude=15.6, latitude=78.2, time=datetime.now())
+        temperature = 270.0
+        pressure = np.array([50000.0, 80000.0, 99000.0])  # top level first, as the model
+        ds = xr.Dataset(
+            {
+                "air_pressure_ml": (("hybrid",), pressure),
+                "air_temperature_ml": (("hybrid",), np.full(3, temperature)),
+                "air_temperature_0m": ((), temperature),
+                "surface_air_pressure": ((), 100000.0),
+            }
+        )
+
+        z = model._project_hybrid_pressure_levels(ds)["z"].values
+
+        scale_height = 287.0 * temperature / 9.81
+        assert z.tolist() == pytest.approx(
+            (scale_height * np.log(100000.0 / pressure)).tolist(), rel=1e-9
+        )
+        assert z[0] > z[1] > z[2] > 0
+
+    def test_hybrid_projection_requires_the_level_pressure(self):
+        import xarray as xr
+        from app.api.v3.endpoints.forecast_model.model_aa import ModelAromeArctic
+
+        model = ModelAromeArctic(longitude=15.6, latitude=78.2, time=datetime.now())
+
+        with pytest.raises(ValueError, match="air_pressure_ml"):
+            model._project_hybrid_pressure_levels(xr.Dataset())
+
     def test_model_arome_arctic_xy_conversion(self):
         """Test latitude/longitude to x/y conversion."""
         from app.api.v3.endpoints.forecast_model.model_aa import ModelAromeArctic
