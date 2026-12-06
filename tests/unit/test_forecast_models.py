@@ -184,6 +184,57 @@ class TestModelAromeArctic:
             [300.0, 850.0, 1010.0]
         )
 
+    def test_profile_cloud_water_adds_liquid_and_ice_in_g_per_kg(self):
+        import xarray as xr
+        from app.api.v3.endpoints.forecast_model.model_aa import ModelAromeArctic
+
+        model = ModelAromeArctic(longitude=15.6, latitude=78.2, time=datetime.now())
+        ds = xr.Dataset(
+            {
+                "mass_fraction_of_cloud_condensed_water_in_air_ml": (
+                    ("hybrid",),
+                    np.array([0.0, 0.0002]),
+                    {"units": "kg/kg"},
+                ),
+                "mass_fraction_of_cloud_ice_in_air_ml": (
+                    ("hybrid",),
+                    np.array([0.0001, 0.0003]),
+                    {"units": "kg/kg"},
+                ),
+            }
+        )
+
+        result = model._compute_variable_functions(ds, ["cloud_water"])
+
+        assert result["cloud_water"].values.tolist() == pytest.approx([0.1, 0.5])
+
+    def test_profile_passthrough_variables_keep_their_units(self):
+        import xarray as xr
+        from app.api.v3.endpoints.forecast_model.model_aa import ModelAromeArctic
+
+        model = ModelAromeArctic(longitude=15.6, latitude=78.2, time=datetime.now())
+        ds = xr.Dataset(
+            {
+                "cloud_area_fraction_ml": (("hybrid",), np.array([0.0, 0.85]), {"units": "%"}),
+                "upward_air_velocity_ml": (("hybrid",), np.array([-0.2, 0.4]), {"units": "m/s"}),
+                "turbulent_kinetic_energy_ml": (
+                    ("hybrid",),
+                    np.array([0.1, 1.5]),
+                    {"units": "m^2/s^2"},
+                ),
+            }
+        )
+
+        result = model._compute_variable_functions(
+            ds, ["cloud_fraction", "vertical_velocity", "turbulent_kinetic_energy"]
+        )
+
+        assert result["cloud_fraction"].values.tolist() == pytest.approx([0.0, 85.0])
+        assert result["vertical_velocity"].values.tolist() == pytest.approx([-0.2, 0.4])
+        assert result["turbulent_kinetic_energy"].values.tolist() == pytest.approx(
+            [0.1, 1.5]
+        )
+
     def test_model_arome_arctic_xy_conversion(self):
         """Test latitude/longitude to x/y conversion."""
         from app.api.v3.endpoints.forecast_model.model_aa import ModelAromeArctic
@@ -218,6 +269,10 @@ class TestModelAromeArctic:
         assert "relative_humidity" in ModelAromeArctic.variables_profile
         assert "specific_humidity" in ModelAromeArctic.variables_profile
         assert "pressure" in ModelAromeArctic.variables_profile
+        assert "cloud_fraction" in ModelAromeArctic.variables_profile
+        assert "cloud_water" in ModelAromeArctic.variables_profile
+        assert "vertical_velocity" in ModelAromeArctic.variables_profile
+        assert "turbulent_kinetic_energy" in ModelAromeArctic.variables_profile
 
         # Test that each variable has required fields
         for var_name, var_info in ModelAromeArctic.variables_surface.items():

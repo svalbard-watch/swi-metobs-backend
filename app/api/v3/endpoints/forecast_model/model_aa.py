@@ -121,6 +121,34 @@ class ModelAromeArctic(WeatherModel):
             "model_variable": ["air_pressure_ml"],
             "function": lambda x, *args, **kwargs: x,
         },
+        "cloud_fraction": {
+            "unit": "%",
+            "description": "Cloud cover profile",
+            "model_variable": ["cloud_area_fraction_ml"],
+            # MET labels this field "%" but stores a 0-1 fraction (checked on the live dataset).
+            "function": lambda x, *args, **kwargs: x * 100,
+        },
+        "cloud_water": {
+            "unit": "g/kg",
+            "description": "Cloud liquid water and ice profile",
+            "model_variable": [
+                "mass_fraction_of_cloud_condensed_water_in_air_ml",
+                "mass_fraction_of_cloud_ice_in_air_ml",
+            ],
+            "function": lambda liquid, ice, *args, **kwargs: liquid + ice,
+        },
+        "vertical_velocity": {
+            "unit": "m/s",
+            "description": "Vertical velocity profile, positive upward",
+            "model_variable": ["upward_air_velocity_ml"],
+            "function": lambda x, *args, **kwargs: x,
+        },
+        "turbulent_kinetic_energy": {
+            "unit": "m^2/s^2",
+            "description": "Turbulent kinetic energy profile",
+            "model_variable": ["turbulent_kinetic_energy_ml"],
+            "function": lambda x, *args, **kwargs: x,
+        },
     }
 
     latitude: float = None
