@@ -1,6 +1,7 @@
 from typing import List
 import threading
 import atexit
+from contextlib import contextmanager
 from functools import lru_cache
 
 from app.api.v3.endpoints.forecast_model.model import (
@@ -194,10 +195,9 @@ class ModelAromeArctic(WeatherModel):
 
         return ds[variable + ["z"]]
 
-    def get_sounding(self, variable: List[str]) -> xr.Dataset:
-        """Like get_profile, for the variables a sounding needs (see sounding.py)."""
+    def _sounding_downloads(self, variable: List[str]) -> List[str]:
         variables_download = _select_variables(variable, self.variables_profile)
-        variables_download += [
+        return variables_download + [
             v
             for v in (
                 "air_temperature_ml",
@@ -208,11 +208,25 @@ class ModelAromeArctic(WeatherModel):
             if v not in variables_download
         ]
 
-        ds = self._get_ds(variables_download)
+    def get_sounding(self, variable: List[str]) -> xr.Dataset:
+        """Like get_profile, for the variables a sounding needs (see sounding.py)."""
+        variables_download = self._sounding_downloads(variable)
+
+        with ModelAromeArcticConnector().foreground():
+            ds = self._get_ds(variables_download)
         ds = self._project_hybrid_pressure_levels(ds)
         ds = self._compute_variable_functions(ds, variable)
 
         return ds[variable + ["z"]]
+
+    def prefetch_sounding(self, variable: List[str]) -> None:
+        """Read the other forecast steps of this point in the background, one connection."""
+        ModelAromeArcticConnector().prefetch_around(
+            self.x,
+            self.y,
+            self.time,
+            frozenset(self._model_variables(self._sounding_downloads(variable))),
+        )
 
     def get_surface(self, variable: List[str]) -> StationTimeseries:
         variables_download = _select_variables(variable, self.variables_surface)
@@ -270,11 +284,17 @@ class ModelAromeArctic(WeatherModel):
 
         return x, y
 
-    def _get_ds(self, variables: List[str], time_range: tuple | None = None):
+    @staticmethod
+    def _model_variables(variables: List[str]) -> set[str]:
+        """What to read from the dataset: the level pressure is built from ap, b and ps."""
         vars = set(variables)
         if "air_pressure_ml" in vars:
             vars.remove("air_pressure_ml")
             vars.update(["ap", "b", "surface_air_pressure"])
+        return vars
+
+    def _get_ds(self, variables: List[str], time_range: tuple | None = None):
+        vars = self._model_variables(variables)
 
         logger.debug(
             f"Fetching dataset subset for variables: {vars} at x={self.x}, y={self.y}, time={self.time}"
@@ -288,7 +308,10 @@ class ModelAromeArctic(WeatherModel):
             )
         else:
             subset = connector.get_subset(
-                x=self.x, y=self.y, time=self.time, variables=frozenset(vars)
+                x=self.x,
+                y=self.y,
+                time=connector.snap_time(self.time),
+                variables=frozenset(vars),
             )
         ds = subset.copy()
 
@@ -385,6 +408,12 @@ class ModelAromeArcticConnector:
     _last_used = None
     _inactivity_timeout = timedelta(minutes=5)
     MAX_GRID_DISTANCE_KM = 3.6
+    # Steps read ahead of a request so the timeline can be scrubbed without waiting.
+    PREFETCH_STEPS = 24
+    _prefetch_generation = 0
+    _foreground = 0
+    _idle = threading.Condition()
+    _times: np.ndarray | None = None
 
     def __new__(cls):
         if not cls._instance:
@@ -442,6 +471,7 @@ class ModelAromeArcticConnector:
         if self.ds is None:
             logger.info("Opening ModelAromeArcticConnector dataset...")
             self.ds = xr.open_dataset(self.__endpoint__)
+            self._times = self.ds["time"].values
             if self.ds_grid is None:
                 logger.info("Getting Static Fields")
                 self.ds_grid = self.ds[["x", "y"]].load()
@@ -493,6 +523,80 @@ class ModelAromeArcticConnector:
             self._last_used = datetime.now()
             return subset.load()
 
+    def _time_steps(self) -> np.ndarray:
+        """The forecast steps. Once known they are read without the lock, so a request for a
+        step that is already cached never waits behind a read in progress."""
+        times = self._times
+        if times is None:
+            with self._lock:
+                self._open_dataset()
+                times = self._times
+        return times
+
+    def snap_time(self, time: datetime) -> datetime:
+        """The forecast step nearest to `time`, so a read is cached by step, not by request."""
+        times = self._time_steps()
+        step = times[int(np.abs(times - np.datetime64(time)).argmin())]
+        return step.astype("datetime64[ms]").astype(datetime)
+
+    @contextmanager
+    def foreground(self):
+        """Mark a request someone is waiting for; prefetching pauses until it is done."""
+        with self._idle:
+            self._foreground += 1
+        try:
+            yield
+        finally:
+            with self._idle:
+                self._foreground -= 1
+                self._idle.notify_all()
+
+    def prefetch_around(
+        self,
+        x: float,
+        y: float,
+        time: datetime,
+        variables: frozenset[str],
+        steps: int | None = None,
+    ) -> threading.Thread:
+        """Read the steps around `time` in the background, nearest first, one at a time.
+
+        THREDDS asks clients for one connection at a time: the reads share the connector
+        lock, and each waits while a foreground request is running. A later call, for
+        another point or time, takes over and the older one stops at its next step.
+        """
+        steps = self.PREFETCH_STEPS if steps is None else steps
+        times = self._time_steps()
+        centre = int(np.abs(times - np.datetime64(time)).argmin())
+        order = sorted(
+            (i for i in range(len(times)) if i != centre),
+            key=lambda i: (abs(i - centre), i < centre),  # ahead before behind
+        )[:steps]
+        wanted = [times[i] for i in order]
+
+        self._prefetch_generation += 1
+        generation = self._prefetch_generation
+
+        def run():
+            for step in wanted:
+                with self._idle:
+                    self._idle.wait_for(lambda: self._foreground == 0)
+                if generation != self._prefetch_generation:
+                    return
+                try:
+                    self.get_subset(
+                        x=x,
+                        y=y,
+                        time=step.astype("datetime64[ms]").astype(datetime),
+                        variables=variables,
+                    )
+                except Exception as error:  # a failed read must not kill the others
+                    logger.warning(f"Prefetch of {step} failed: {error}")
+
+        thread = threading.Thread(target=run, daemon=True, name="forecast-prefetch")
+        thread.start()
+        return thread
+
     def check_grid_index(self, x, y):
         # Find the nearest indices
         idx_x = np.argmin(np.abs(self.ds_grid.x.values - x))
@@ -531,3 +635,4 @@ class ModelAromeArcticConnector:
             if hasattr(self, "ds") and self.ds is not None:
                 self.ds.close()
                 self.ds = None
+            self._times = None

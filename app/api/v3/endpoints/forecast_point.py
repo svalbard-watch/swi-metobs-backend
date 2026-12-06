@@ -245,6 +245,9 @@ async def get_forecast_sounding(
             detail="The requested time is not available in the latest forecast.",
         )
 
+    # The requested frame is ready: read the neighbouring steps while the user looks at it.
+    model_cls.prefetch_sounding(variable=list(SOUNDING_VARIABLES))
+
     sounding_id = "forecast_{model}_sounding_{lat:.0f}_{lon:.0f}".format(
         model=model, lat=lat * 1e4, lon=lon * 1e4
     )

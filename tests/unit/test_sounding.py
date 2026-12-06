@@ -100,6 +100,12 @@ class TestSoundingEndpoint:
             return frame()
 
         monkeypatch.setattr(ModelAromeArctic, "get_sounding", get_sounding)
+        monkeypatch.setattr(
+            ModelAromeArctic,
+            "prefetch_sounding",
+            lambda self, variable: self.prefetched.append(variable),
+        )
+        monkeypatch.setattr(ModelAromeArctic, "prefetched", [], raising=False)
         return calls
 
     def query(self, **overrides):
@@ -122,6 +128,18 @@ class TestSoundingEndpoint:
             "parcel",
         }
         assert model == [list(SOUNDING_VARIABLES)]
+
+    def test_reads_the_other_steps_in_the_background_once_it_has_the_frame(
+        self, client, model
+    ):
+        client.get(self.URL, params=self.query())
+
+        assert ModelAromeArctic.prefetched == [list(SOUNDING_VARIABLES)]
+
+    def test_does_not_prefetch_for_a_refused_time(self, client, model):
+        client.get(self.URL, params=self.query(time="2026-12-09T12:00:00Z"))
+
+        assert ModelAromeArctic.prefetched == []
 
     def test_is_not_mistaken_for_a_profile_type(self, client, model):
         # `/{model}/{ftype}` also matches this path and refuses unknown types.
