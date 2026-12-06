@@ -24,6 +24,7 @@ from app.utils.thredds_guard import (
     acquire_lease,
     float_env,
     get_slot,
+    open_timeout,
     read_timeout,
     run_with_deadline,
 )
@@ -542,9 +543,11 @@ class ModelAromeArcticConnector:
                 if not lease.abandoned:
                     lease.release()
 
-    def _call(self, fn):
-        """Run a blocking THREDDS call under the lease, with the read deadline."""
-        return run_with_deadline(self._lease, fn, read_timeout())
+    def _call(self, fn, timeout: float | None = None):
+        """Run a blocking THREDDS call under the lease, with a deadline."""
+        return run_with_deadline(
+            self._lease, fn, read_timeout() if timeout is None else timeout
+        )
 
     @staticmethod
     def _close_dataset(ds, wait: float) -> None:
@@ -583,7 +586,7 @@ class ModelAromeArcticConnector:
                     raise
                 return ds, times, grid
 
-            ds, times, grid = self._call(open_all)
+            ds, times, grid = self._call(open_all, open_timeout())
             self.ds, self._times = ds, times
             self._run = f"{times[0]}"
             if grid is not None:

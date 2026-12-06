@@ -56,6 +56,11 @@ def read_timeout() -> float:
     return float_env("SWI_THREDDS_TIMEOUT", 25.0)
 
 
+def open_timeout() -> float:
+    """Deadline of opening the dataset (it also loads the grid, so it is the slow one)."""
+    return float_env("SWI_THREDDS_OPEN_TIMEOUT", 60.0)
+
+
 def lock_wait() -> float:
     """How long a request waits for the connection before answering 503."""
     return float_env("SWI_THREDDS_LOCK_WAIT", 30.0)
@@ -63,7 +68,7 @@ def lock_wait() -> float:
 
 def lock_ttl() -> float:
     """Longest a lease lives: an open and a read, each with its own deadline, plus margin."""
-    return 2 * read_timeout() + 10
+    return open_timeout() + read_timeout() + 10
 
 
 def replica_id() -> str:

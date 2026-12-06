@@ -57,7 +57,8 @@ THREDDS allows one connection per client. Each replica (container) keeps to one 
 
 - `SWI_METSERVICES_REDIS_HOST` / `SWI_METSERVICES_REDIS_PORT` / `SWI_METSERVICES_REDIS_PWD`: the Redis used for the cache and the lock (unset: in-memory cache and process-local lock).
 - `SWI_THREDDS_REPLICA_ID` (default: `HOSTNAME`): identity of the replica in the lock key. Set it if several replicas share a hostname.
-- `SWI_THREDDS_TIMEOUT` (default `25`): seconds allowed for opening the dataset or for one read.
+- `SWI_THREDDS_OPEN_TIMEOUT` (default `60`): seconds allowed for opening the dataset (it also loads the grid; a cold open took 10 s or more when checked).
+- `SWI_THREDDS_TIMEOUT` (default `25`): seconds allowed for one subset read.
 - `SWI_THREDDS_LOCK_WAIT` (default `30`): seconds a request waits for the connection before answering 503.
 - `SWI_THREDDS_FAILURE_COOLDOWN` (default `10`): seconds during which requests fail fast after a timeout.
 - `SWI_THREDDS_FRAME_TTL` (default `7200`) and `SWI_THREDDS_META_TTL` (default `600`): seconds a cached frame, and the cached model run and time axis, are kept.

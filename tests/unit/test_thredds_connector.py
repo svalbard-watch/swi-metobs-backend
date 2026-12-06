@@ -61,6 +61,7 @@ def thredds(monkeypatch):
     fake = FakeThredds()
     monkeypatch.setattr(model_aa.xr, "open_dataset", fake.open_dataset)
     monkeypatch.setenv("SWI_THREDDS_TIMEOUT", "0.3")
+    monkeypatch.setenv("SWI_THREDDS_OPEN_TIMEOUT", "0.3")
     monkeypatch.setenv("SWI_THREDDS_FAILURE_COOLDOWN", "0")
     monkeypatch.setattr(guard, "_local_slot", guard.LocalSlot())
     yield fake
