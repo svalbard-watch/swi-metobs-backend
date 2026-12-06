@@ -11,6 +11,7 @@ from app.api.v3.endpoints.forecast_model.sounding import (
     build_sounding,
 )
 from app.main import app
+from app.utils.thredds_guard import ThreddsBusy, ThreddsTimeout
 
 TIME = datetime(2026, 12, 6, 12, 0, 0)
 
@@ -157,3 +158,51 @@ class TestSoundingEndpoint:
 
     def test_rejects_an_invalid_time(self, client, model):
         assert client.get(self.URL, params=self.query(time="soon")).status_code == 400
+
+
+class TestThreddsFailures:
+    """A THREDDS problem answers an error, and never blocks the rest of the API."""
+
+    URL = "/v3/point-forecast/aa/sounding"
+    PARAMS = {"lat": 78.2, "lon": 15.6, "time": "2026-12-06T12:00:00Z"}
+
+    @pytest.mark.parametrize(
+        "error, status",
+        [(ThreddsTimeout("slow"), 504), (ThreddsBusy("busy"), 503)],
+    )
+    def test_answers_503_or_504_with_a_short_message(self, monkeypatch, error, status):
+        def get_sounding(self, variable):
+            raise error
+
+        monkeypatch.setattr(ModelAromeArctic, "get_sounding", get_sounding)
+        response = TestClient(app).get(self.URL, params=self.PARAMS)
+
+        assert response.status_code == status
+        assert response.json()["detail"].startswith(error.public)
+
+    async def test_health_answers_while_a_thredds_read_hangs(self, monkeypatch):
+        import asyncio
+        import threading
+
+        import httpx
+
+        started, release = threading.Event(), threading.Event()
+
+        def get_sounding(self, variable):
+            started.set()
+            release.wait(10)  # a THREDDS read that does not come back
+            raise ThreddsTimeout("slow")
+
+        monkeypatch.setattr(ModelAromeArctic, "get_sounding", get_sounding)
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://t"
+        ) as client:
+            slow = asyncio.create_task(client.get(self.URL, params=self.PARAMS))
+            while not started.is_set():
+                await asyncio.sleep(0.01)
+            health = await asyncio.wait_for(client.get("/health"), timeout=3)
+            assert health.status_code in (200, 503)  # answered, whatever its content
+            assert not slow.done()
+            release.set()
+            assert (await slow).status_code == 504
