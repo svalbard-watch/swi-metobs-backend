@@ -6,17 +6,24 @@ import os
 import json
 import base64
 import hashlib
+import inspect
+import time
 from typing import Any, Dict, Optional, Union
 from functools import wraps
 from datetime import datetime, timedelta
 from pydantic import BaseModel
 import redis
 from fastapi import Request, Response
+from fastapi.concurrency import run_in_threadpool
 from loguru import logger
 
 
 # Cache backend instance (module-level cache)
 _cache_backend_instance = None
+# Redis is configured but was unreachable: the process runs on a local fallback and
+# retries Redis after this time, so workers do not stay split for good after a restart race.
+_redis_retry_at = 0.0
+REDIS_RETRY_SECONDS = 30
 
 
 class MemoryCache:
@@ -59,7 +66,7 @@ def get_cache_backend() -> Optional[Union[redis.Redis, MemoryCache]]:
     Returns:
         redis.Redis if Redis is configured, MemoryCache for fallback, None if disabled.
     """
-    global _cache_backend_instance
+    global _cache_backend_instance, _redis_retry_at
 
     # Return cached instance if available and cache is not disabled
     current_cache_disabled = (
@@ -67,7 +74,8 @@ def get_cache_backend() -> Optional[Union[redis.Redis, MemoryCache]]:
     )
 
     if _cache_backend_instance is not None and not current_cache_disabled:
-        return _cache_backend_instance
+        if _redis_retry_at == 0.0 or time.monotonic() < _redis_retry_at:
+            return _cache_backend_instance
 
     # Check if cache is disabled (test mode)
     if os.getenv("SWI_METSERVICES_CACHE_DISABLED", "false").lower() == "true":
@@ -94,6 +102,7 @@ def get_cache_backend() -> Optional[Union[redis.Redis, MemoryCache]]:
             if redis_client.ping():
                 logger.info(f"Using Redis cache at {redis_host}:{redis_port}")
                 _cache_backend_instance = redis_client
+                _redis_retry_at = 0.0
                 return _cache_backend_instance
             else:
                 logger.warning("Redis connection failed, falling back to memory cache")
@@ -104,7 +113,11 @@ def get_cache_backend() -> Optional[Union[redis.Redis, MemoryCache]]:
 
     # Fallback to memory cache
     logger.info("Using in-memory cache fallback")
-    _cache_backend_instance = MemoryCache()
+    if not isinstance(_cache_backend_instance, MemoryCache):
+        _cache_backend_instance = MemoryCache()
+    _redis_retry_at = (
+        time.monotonic() + REDIS_RETRY_SECONDS if redis_host and redis_port else 0.0
+    )
     return _cache_backend_instance
 
 
@@ -154,9 +167,27 @@ def generate_cache_key_from_args(func, args, kwargs) -> str:
     return f"cache:{func.__name__}:{':'.join(args_part)}:{':'.join(kwargs_part)}"
 
 
+async def _backend_call(backend, method: str, *args):
+    """Call a cache backend method; a network backend runs off the event loop."""
+    fn = getattr(backend, method)
+    if isinstance(backend, MemoryCache):
+        return fn(*args)
+    return await run_in_threadpool(fn, *args)
+
+
+async def _run_handler(func, *args, **kwargs):
+    """Await an async handler; run a plain `def` handler in the threadpool."""
+    if inspect.iscoroutinefunction(func):
+        return await func(*args, **kwargs)
+    return await run_in_threadpool(func, *args, **kwargs)
+
+
 def cache_response(ttl: int = 60):
     """
     Decorator to cache API responses.
+
+    The handler may be `async def` or a plain `def`; a plain `def` (and any call to a
+    network cache) runs in the threadpool, so blocking work never stalls the event loop.
 
     Args:
         ttl: Time-to-live in seconds for cached responses
@@ -174,7 +205,7 @@ def cache_response(ttl: int = 60):
             # If cache is disabled, execute function normally
             if cache_backend is None:
                 logger.debug("Cache disabled, executing function normally")
-                return await func(*args, **kwargs)
+                return await _run_handler(func, *args, **kwargs)
 
             # FastAPI-injected Response side-channel (e.g. `response: Response`
             # params used to set headers), if the endpoint declares one.
@@ -188,7 +219,7 @@ def cache_response(ttl: int = 60):
 
             # Try to get cached response
             try:
-                cached_data = cache_backend.get(cache_key)
+                cached_data = await _backend_call(cache_backend, "get", cache_key)
             except Exception as e:
                 logger.warning(f"Cache read failed for {cache_key}: {e}")
                 cached_data = None
@@ -222,11 +253,11 @@ def cache_response(ttl: int = 60):
                     ValueError,
                 ):
                     logger.warning(f"Invalid cached data for {cache_key}")
-                    cache_backend.delete(cache_key)
+                    await _backend_call(cache_backend, "delete", cache_key)
 
             # Execute the function if no cache hit
             logger.debug(f"Cache miss for {cache_key}, executing function")
-            result = await func(*args, **kwargs)
+            result = await _run_handler(func, *args, **kwargs)
 
             # logger.debug(f"Type of result: {type(result)} and content: {result}")
 
@@ -295,7 +326,9 @@ def cache_response(ttl: int = 60):
                     )
 
                 # Store in cache
-                cache_backend.setex(cache_key, ttl, response_data)
+                await _backend_call(
+                    cache_backend, "setex", cache_key, ttl, response_data
+                )
                 logger.debug(f"Cached response for {cache_key} (TTL: {ttl}s)")
             except Exception as e:
                 logger.error(f"Failed to cache response for {cache_key}: {e}")
