@@ -162,6 +162,28 @@ class TestModelAromeArctic:
         assert len(model.variables_surface) > 0
         assert len(model.variables_profile) > 0
 
+    def test_profile_pressure_is_converted_from_pa_to_hpa(self):
+        """The pressure profile variable returns the level pressure in hPa."""
+        import xarray as xr
+        from app.api.v3.endpoints.forecast_model.model_aa import ModelAromeArctic
+
+        model = ModelAromeArctic(longitude=15.6, latitude=78.2, time=datetime.now())
+        ds = xr.Dataset(
+            {
+                "air_pressure_ml": (
+                    ("hybrid",),
+                    np.array([30000.0, 85000.0, 101000.0]),
+                    {"units": "Pa"},
+                )
+            }
+        )
+
+        result = model._compute_variable_functions(ds, ["pressure"])
+
+        assert result["pressure"].values.tolist() == pytest.approx(
+            [300.0, 850.0, 1010.0]
+        )
+
     def test_model_arome_arctic_xy_conversion(self):
         """Test latitude/longitude to x/y conversion."""
         from app.api.v3.endpoints.forecast_model.model_aa import ModelAromeArctic
@@ -195,6 +217,7 @@ class TestModelAromeArctic:
         assert "dew_point_temperature" in ModelAromeArctic.variables_profile
         assert "relative_humidity" in ModelAromeArctic.variables_profile
         assert "specific_humidity" in ModelAromeArctic.variables_profile
+        assert "pressure" in ModelAromeArctic.variables_profile
 
         # Test that each variable has required fields
         for var_name, var_info in ModelAromeArctic.variables_surface.items():

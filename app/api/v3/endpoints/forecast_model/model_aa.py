@@ -115,6 +115,12 @@ class ModelAromeArctic(WeatherModel):
             "model_variable": ["specific_humidity_ml"],
             "function": lambda x, *args, **kwargs: x,
         },
+        "pressure": {
+            "unit": "hPa",
+            "description": "Air pressure at each model level",
+            "model_variable": ["air_pressure_ml"],
+            "function": lambda x, *args, **kwargs: x,
+        },
     }
 
     latitude: float = None
