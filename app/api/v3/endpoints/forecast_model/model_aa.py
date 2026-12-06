@@ -1,7 +1,6 @@
 from typing import List
 import threading
 import atexit
-from collections import OrderedDict
 from functools import lru_cache
 
 from app.api.v3.endpoints.forecast_model.model import (
@@ -366,10 +365,6 @@ class ModelAromeArcticConnector:
     _last_used = None
     _inactivity_timeout = timedelta(minutes=5)
     MAX_GRID_DISTANCE_KM = 3.6
-    # Whole forecast of one grid cell, kept so every frame of a timeline is served by one read.
-    COLUMN_TTL = timedelta(minutes=10)
-    COLUMN_CACHE_SIZE = 64
-    _columns: "OrderedDict | None" = None
 
     def __new__(cls):
         if not cls._instance:
@@ -435,8 +430,6 @@ class ModelAromeArcticConnector:
             # "latest" model run, so drop them.
             self.get_subset.cache_clear()
             self.get_subset_range.cache_clear()
-            if self._columns:
-                self._columns.clear()
 
         self._last_used = datetime.now()
         self._restart_inactivity_timer()
@@ -479,34 +472,6 @@ class ModelAromeArcticConnector:
             ]
             self._last_used = datetime.now()
             return subset.load()
-
-    def get_column(self, x: float, y: float, variables: frozenset[str]) -> xr.Dataset:
-        """Every time step of the run at one grid point, read once and kept for COLUMN_TTL.
-
-        The read happens under the connector lock, so concurrent requests for the same
-        point wait for it and then hit the cache instead of opening a second connection.
-        """
-        key = (x, y, variables)
-        with self._lock:
-            if self._columns is None:
-                self._columns = OrderedDict()
-            cached = self._columns.get(key)
-            if cached and datetime.now() - cached[0] < self.COLUMN_TTL:
-                self._columns.move_to_end(key)
-                return cached[1]
-
-            self._check_inactivity()
-            self._open_dataset()
-
-            idx_x, idx_y = self.check_grid_index(x, y)
-            column = self.ds.isel(x=idx_x, y=idx_y)[list(variables)].load()
-            self._last_used = datetime.now()
-
-            self._columns[key] = (datetime.now(), column)
-            self._columns.move_to_end(key)
-            while len(self._columns) > self.COLUMN_CACHE_SIZE:
-                self._columns.popitem(last=False)
-            return column
 
     def check_grid_index(self, x, y):
         # Find the nearest indices
