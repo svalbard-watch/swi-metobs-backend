@@ -52,6 +52,61 @@ class TestHistoricalObservationsEndpoints:
         assert "temperature" in data["timeseries"][0]
         assert "humidity" in data["timeseries"][0]
 
+    async def test_get_historical_data_inverted_range(self, client):
+        """start_date after end_date is rejected with 400, not 404/500."""
+        response = client.get(
+            "/v3/historical/TEST001?start_date=2023-01-02&end_date=2023-01-01"
+        )
+        assert response.status_code == 400
+
+    async def test_get_historical_data_range_too_long(self, client, monkeypatch):
+        """More day-files than MAX_RANGE_DAYS is rejected before any parquet is read."""
+        from datetime import date, timedelta
+
+        from app.api.v3.endpoints import observation_historical as hist
+
+        days = [
+            (date(2020, 1, 1) + timedelta(days=i)).isoformat()
+            for i in range(hist.MAX_RANGE_DAYS + 1)
+        ]
+        monkeypatch.setattr(hist, "get_available_dates_for_station", lambda _id: days)
+
+        def no_read(*_args, **_kwargs):
+            raise AssertionError("parquet must not be read for an oversized range")
+
+        monkeypatch.setattr(hist.dd, "read_parquet", no_read)
+        response = client.get(
+            f"/v3/historical/TEST001?start_date={days[0]}&end_date={days[-1]}"
+        )
+        assert response.status_code == 400
+        assert str(hist.MAX_RANGE_DAYS) in response.json()["detail"]
+
+    async def test_get_historical_data_range_at_limit_is_read(
+        self, client, monkeypatch
+    ):
+        """Exactly MAX_RANGE_DAYS day-files passes the guard and reaches the read."""
+        from datetime import date, timedelta
+
+        from app.api.v3.endpoints import observation_historical as hist
+
+        days = [
+            (date(2020, 1, 1) + timedelta(days=i)).isoformat()
+            for i in range(hist.MAX_RANGE_DAYS)
+        ]
+        monkeypatch.setattr(hist, "get_available_dates_for_station", lambda _id: days)
+        calls = []
+
+        def fake_read(files):
+            calls.append(len(files))
+            raise OSError("stop after the guard")
+
+        monkeypatch.setattr(hist.dd, "read_parquet", fake_read)
+        response = client.get(
+            f"/v3/historical/TEST001?start_date={days[0]}&end_date={days[-1]}"
+        )
+        assert calls == [hist.MAX_RANGE_DAYS]
+        assert response.status_code == 500
+
     async def test_get_historical_data_nonexistent_station(self, client):
         """Test getting historical data for non-existent station."""
         response = client.get("/v3/historical/NONEXISTENT/date-range")

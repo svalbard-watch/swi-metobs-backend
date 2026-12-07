@@ -60,3 +60,17 @@ test = [
 # ruff 0.17 widened its default rule set. Keep the rules that were the default until now so
 # that bumping ruff does not change what the lint job checks.
 select = ["E4", "E7", "E9", "F"]
+
+[tool.coverage.run]
+branch = true
+source = ["app"]
+
+[tool.coverage.report]
+# CI fails below this line+branch coverage (pytest --cov reads it). Measured without
+# network: the tests that need THREDDS or the sphere URL are marked `live`.
+fail_under = 95
+show_missing = true
+exclude_also = [
+    'if __name__ == .__main__.:',
+    'if TYPE_CHECKING:',
+]

@@ -21,3 +21,16 @@ jobs:
         with:
           context: .
           push: false
+          load: true
+          tags: swi-metobs-backend:ci
+
+      # The API starts and answers /health (degraded without the data volumes is expected).
+      - name: Smoke test the image
+        run: |
+          docker run -d --name smoke -e WORKERS=1 swi-metobs-backend:ci
+          for _ in $(seq 1 60); do
+            if docker exec smoke curl -fsS http://localhost:8085/health; then exit 0; fi
+            sleep 1
+          done
+          docker logs smoke
+          exit 1

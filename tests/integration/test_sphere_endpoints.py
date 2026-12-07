@@ -186,6 +186,7 @@ class TestSphereEndpoints:
             assert "id" in link
             assert "gps" in link
 
+    @pytest.mark.live
     def test_sphere_endpoints_with_real_data(self):
         """Test sphere endpoints with real data loaded."""
         # Clear our test data to test with real data
@@ -307,10 +308,11 @@ class TestSphereErrorHandling:
         data = response.json()
         assert len(data["links"]) == 0  # No neighbors with negative range
 
-        # Test with valid node but zero sectors (should use default or handle gracefully)
-        response = client.get("/v3/spheres/test_center?sectors=0")
-        # This might return 200 or 422 depending on validation - accept either
-        assert response.status_code in [200, 422]
+        # Zero or negative sectors would divide by zero in find_neighbors: rejected up front
+        for sectors in (0, -3):
+            response = client.get(f"/v3/spheres/test_center?sectors={sectors}")
+            assert response.status_code == 422
+            assert response.json()["detail"][0]["loc"] == ["query", "sectors"]
 
         # Very large parameters should not cause server errors
         response = client.get("/v3/spheres/test_center?max_range=1000000&sectors=1000")

@@ -15,6 +15,7 @@ import dask.dataframe as dd
 import os
 import pandas as pd
 import json
+import math
 from loguru import logger
 from pathlib import Path
 
@@ -26,6 +27,14 @@ STATIONS_STATUS_PATH = Path("./data/realtime/000_stations_status/all_dict.json")
 
 # Constants
 MAX_TIMESTEPS = 200
+MAX_RANGE_DAYS = 366
+
+
+def resample_minutes(index: pd.DatetimeIndex) -> int:
+    """Smallest multiple of 10 minutes that puts the index in at most MAX_TIMESTEPS bins."""
+    total_minutes = (index.max() - index.min()).total_seconds() / 60
+    # n bins of `interval` cover total_minutes when (n - 1) * interval >= total_minutes
+    return max(10, math.ceil(total_minutes / (MAX_TIMESTEPS - 1) / 10) * 10)
 
 
 def get_available_dates_for_station(station_id: str) -> List[str]:
@@ -128,6 +137,8 @@ async def get_available_variables_for_the_station_historical_observations(
                 status_code=404, detail="No variables found in timeseries data"
             )
         return variables
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Error getting available variables: {}".format(str(e)))
         raise HTTPException(status_code=500, detail="Error getting available variables")
@@ -218,11 +229,26 @@ async def get_station_historical_observations(
                 detail=f"Historical data not available for station {station_id}",
             )
 
+        if start_date > end_date:
+            raise HTTPException(
+                status_code=400,
+                detail="start_date must be on or before end_date.",
+            )
+
         filtered_dates = [date for date in all_dates if start_date <= date <= end_date]
         if not filtered_dates:
             raise HTTPException(
                 status_code=404,
                 detail=f"No historical data available for the station {station_id} in the date range {start_date} to {end_date}.",
+            )
+
+        # Bound the amount of file I/O before reading any parquet: the
+        # MAX_TIMESTEPS guard below only triggers after the (potentially huge)
+        # read, so cap the number of day-files up front.
+        if len(filtered_dates) > MAX_RANGE_DAYS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Requested date range spans {len(filtered_dates)} days, which exceeds the maximum of {MAX_RANGE_DAYS}. Please narrow the range.",
             )
 
         parquet_files = [
@@ -238,20 +264,16 @@ async def get_station_historical_observations(
             ddf = ddf[variables_availables]
         ddf = ddf.loc[start_date:end_date]
 
-        index = ddf.index.compute()
+        df = ddf.compute()
 
-        if len(index) > MAX_TIMESTEPS and not resample:
+        if len(df) > MAX_TIMESTEPS and not resample:
             raise HTTPException(
                 status_code=400,
                 detail=f"Requested data exceeds maximum allowed timesteps ({MAX_TIMESTEPS}). Please narrow the date range or enable resampling.",
             )
-        elif len(index) > MAX_TIMESTEPS and resample:
-            total_minutes = (index.max() - index.min()).total_seconds() / 60
-            interval_minutes = total_minutes / MAX_TIMESTEPS
-            resample_interval = int(interval_minutes // 10) * 10
-            ddf = ddf.resample(f"{resample_interval}min").mean()
-
-        df = ddf.compute()
+        elif len(df) > MAX_TIMESTEPS and resample:
+            df = df.resample(f"{resample_minutes(df.index)}min", origin="start").mean()
+            df = df.dropna(how="all")  # bins without any record (station down)
 
         timeseries = []
         for index, row in df.iterrows():
