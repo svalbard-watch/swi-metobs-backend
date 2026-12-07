@@ -18,6 +18,16 @@ def setup_test_environment():
     os.environ.pop("SWI_METSERVICES_CACHE_DISABLED", None)
 
 
+@pytest.fixture(autouse=True)
+def fresh_thredds_connector():
+    """One test's THREDDS timeout must not make the next tests fail fast."""
+    from app.api.v3.endpoints.forecast_model.model_aa import ModelAromeArcticConnector
+
+    ModelAromeArcticConnector._unavailable_until = 0.0
+    yield
+    ModelAromeArcticConnector._unavailable_until = 0.0
+
+
 @pytest.fixture(scope="session")
 def test_client():
     """Create a test client for the FastAPI app."""

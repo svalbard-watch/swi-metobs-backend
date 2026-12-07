@@ -130,7 +130,7 @@ class TestForecastPointEndpoints:
                     assert isinstance(data["timeseries"], list)
                 else:
                     # Acceptable error codes for this test context
-                    assert response.status_code in [400, 404, 500]
+                    assert response.status_code in [400, 404, 500, 503, 504]
 
     async def test_get_forecast_data_profile(self, client):
         """Test getting profile forecast data."""
@@ -176,7 +176,7 @@ class TestForecastPointEndpoints:
                     assert isinstance(data["timeseries"], list)
                 else:
                     # Acceptable error codes for this test context
-                    assert response.status_code in [400, 404, 500]
+                    assert response.status_code in [400, 404, 500, 503, 504]
 
     async def test_get_forecast_data_invalid_model(self, client):
         """Test getting forecast data for invalid model."""
@@ -289,4 +289,4 @@ class TestForecastPointEndpoints:
                     assert len(response.content) > 0
                 else:
                     # Acceptable error codes for this test context
-                    assert response.status_code in [400, 404, 500]
+                    assert response.status_code in [400, 404, 500, 503, 504]
