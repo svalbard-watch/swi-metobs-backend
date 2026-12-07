@@ -123,10 +123,6 @@ def test_variables_read_error_is_500(tree, client):
     assert r.json()["detail"] == "Error getting available variables"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="bug: the generic except turns the endpoint's own 404s into 500",
-)
 @pytest.mark.parametrize("station", ["NOPE", "EMPTY"], ids=["unknown", "no-files"])
 def test_variables_missing_station_or_data_is_404(tree, client, station):
     (tree / "EMPTY").mkdir()
@@ -235,14 +231,6 @@ def test_timeseries_too_many_timesteps_needs_resample(tree, client):
     assert "exceeds maximum allowed timesteps (200)" in r.json()["detail"]
 
 
-RESAMPLE_BUG = (
-    "bug: resample=true always answers 500: dask reads the day-files without known "
-    "divisions ('Can only resample dataframes with known divisions'), and for dense "
-    "data the interval rounds down to 0 min"
-)
-
-
-@pytest.mark.xfail(strict=True, reason=RESAMPLE_BUG)
 @pytest.mark.parametrize(
     "freq, days",
     [("10min", ["2025-01-01", "2025-01-02", "2025-01-03"]), ("1min", ["2025-01-01"])],
@@ -260,6 +248,35 @@ def test_timeseries_resample_fits_the_limit(tree, client, freq, days):
         "10min"
     ) == pd.Timedelta(0)
     assert stamps[0] == pd.Timestamp(days[0])
+
+
+def test_resample_skips_bins_without_records(tree, client):
+    _day(tree, "2025-01-01")
+    _day(tree, "2025-01-03")  # 2025-01-02 is missing: the station was down
+    r = _get(client, "2025-01-01", "2025-01-03", resample="true")
+    assert r.status_code == 200
+    days = {p["timestamp"][:10] for p in r.json()["timeseries"]}
+    assert days == {"2025-01-01", "2025-01-03"}
+
+
+@pytest.mark.parametrize(
+    "span, minutes",
+    [
+        ("100min", 10),
+        ("1990min", 10),
+        ("1991min", 20),
+        ("1D", 10),
+        ("3D", 30),
+        ("366D", 2650),
+    ],
+)
+def test_resample_minutes(span, minutes):
+    index = pd.DatetimeIndex(
+        [pd.Timestamp("2025-01-01"), pd.Timestamp("2025-01-01") + pd.Timedelta(span)]
+    )
+    assert hist.resample_minutes(index) == minutes
+    bins = pd.Timedelta(span) // pd.Timedelta(minutes=minutes) + 1
+    assert minutes == 10 or bins <= hist.MAX_TIMESTEPS
 
 
 @pytest.mark.parametrize(
