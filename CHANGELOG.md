@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.6.2](https://github.com/svalbard-watch/swi-metobs-backend/compare/3.6.1...3.6.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **api:** bound sphere sectors and historical date range ([a25b410](https://github.com/svalbard-watch/swi-metobs-backend/commit/a25b4108e67fd7b744be04c24816902c04d2fdc7))
+* **api:** historical 404s, resample and range cap, sphere sectors; raise offline coverage to 95% and gate it ([1812fbd](https://github.com/svalbard-watch/swi-metobs-backend/commit/1812fbd599f1ca4ae08b24d2ee5377db320aa665))
+
 ## [3.6.1](https://github.com/svalbard-watch/swi-metobs-backend/compare/3.6.0...3.6.1) (2026-12-07)
 
 
