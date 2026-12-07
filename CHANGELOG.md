@@ -1,5 +1,24 @@
 # Changelog
 
+## [3.6.0](https://github.com/svalbard-watch/swi-metobs-backend/compare/3.5.0...3.6.0) (2026-12-07)
+
+
+### Features
+
+* **cache:** add a pickle-free text codec for small datasets ([ed63ff2](https://github.com/svalbard-watch/swi-metobs-backend/commit/ed63ff29c49c5bb72f3a2cfdfca2b01e81c6ead7))
+* **cache:** run blocking handlers off the event loop and retry Redis ([9bf2ddb](https://github.com/svalbard-watch/swi-metobs-backend/commit/9bf2ddbcabee3b9e1a3b306bc62bc4986c5904bb))
+* **forecast:** add a per-replica THREDDS lock and read deadlines ([631f8ba](https://github.com/svalbard-watch/swi-metobs-backend/commit/631f8ba82a0c1d4d4ef603bbf7eb2e36649c5b22))
+* **forecast:** guard THREDDS reads and share frames through the cache ([4c0175e](https://github.com/svalbard-watch/swi-metobs-backend/commit/4c0175e790492d22e3820b887bc0fc7d18f688b0))
+* make sure THREDDS does not block everything ([0de1f6e](https://github.com/svalbard-watch/swi-metobs-backend/commit/0de1f6e92dc72eecc51e75581ab7a32395d5e1b2))
+
+
+### Bug Fixes
+
+* **forecast:** give opening the THREDDS dataset its own, longer deadline ([0ce1913](https://github.com/svalbard-watch/swi-metobs-backend/commit/0ce1913ab2d996ba6a7cab36fca9cf3a97972a1b))
+* **forecast:** keep THREDDS reads off the event loop and answer 503/504 ([c74820f](https://github.com/svalbard-watch/swi-metobs-backend/commit/c74820f3fc3fa53d64c910906f16d27dc6285624))
+* refresh uv.lock to latest compatible dependency versions ([a99a53e](https://github.com/svalbard-watch/swi-metobs-backend/commit/a99a53ee2062c9d4d592d4692b6e05c4799fe881))
+* update dependencies (supersedes Dependabot PRs) ([c7146b6](https://github.com/svalbard-watch/swi-metobs-backend/commit/c7146b6edcde1e192b90919ee14ac2c726662bfe))
+
 ## [3.5.0](https://github.com/svalbard-watch/swi-metobs-backend/compare/3.4.0...3.5.0) (2026-12-06)
 
 
