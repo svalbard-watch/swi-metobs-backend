@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.6.1](https://github.com/svalbard-watch/swi-metobs-backend/compare/3.6.0...3.6.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* bump docker/login-action from 4.7.0 to 4.8.0 ([e672e15](https://github.com/svalbard-watch/swi-metobs-backend/commit/e672e152da1b8c57d8ad7a86ed2d43de1e188438))
+* bump docker/login-action from 4.7.0 to 4.8.0 ([b35bbb9](https://github.com/svalbard-watch/swi-metobs-backend/commit/b35bbb946ea43cfa5366ad55c884d41cb608b31c))
+
 ## [3.6.0](https://github.com/svalbard-watch/swi-metobs-backend/compare/3.5.0...3.6.0) (2026-12-07)
 
 
