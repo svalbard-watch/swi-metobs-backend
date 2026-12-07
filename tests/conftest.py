@@ -23,9 +23,11 @@ def fresh_thredds_connector():
     """One test's THREDDS timeout must not make the next tests fail fast."""
     from app.api.v3.endpoints.forecast_model.model_aa import ModelAromeArcticConnector
 
-    ModelAromeArcticConnector._unavailable_until = 0.0
+    # The connector is a singleton and sets the cooldown on the instance, not the class.
+    connector = ModelAromeArcticConnector()
+    connector._unavailable_until = 0.0
     yield
-    ModelAromeArcticConnector._unavailable_until = 0.0
+    connector._unavailable_until = 0.0
 
 
 @pytest.fixture(scope="session")
