@@ -35,7 +35,9 @@ def _reset_cache_backend_singleton():
     original_backend = cache_module._cache_backend_instance
     original_cache_disabled = os.environ.get("SWI_METSERVICES_CACHE_DISABLED")
     cache_module._cache_backend_instance = None
+    cache_module._redis_retry_at = 0.0
     yield
+    cache_module._redis_retry_at = 0.0
     cache_module._cache_backend_instance = original_backend
     if original_cache_disabled is None:
         os.environ.pop("SWI_METSERVICES_CACHE_DISABLED", None)
@@ -598,3 +600,77 @@ class TestEnvironmentVariableHandling:
             backend = get_cache_backend()
             assert backend is not None, f"Cache should be enabled for value: {value}"
             del os.environ["SWI_METSERVICES_CACHE_DISABLED"]
+
+
+class TestSharedRedisCache:
+    """The endpoint cache shared through Redis, and handlers that block."""
+
+    @pytest.fixture
+    def redis_backend(self, monkeypatch):
+        from tests.unit.fake_redis import FakeRedis
+
+        fake = FakeRedis()
+        monkeypatch.delenv("SWI_METSERVICES_CACHE_DISABLED", raising=False)
+        monkeypatch.setenv("SWI_METSERVICES_REDIS_HOST", "redis")
+        monkeypatch.setenv("SWI_METSERVICES_REDIS_PORT", "6379")
+        monkeypatch.setattr(cache_module.redis, "Redis", lambda **kw: fake)
+        return fake
+
+    async def test_two_workers_share_a_cached_response(self, redis_backend):
+        calls = []
+
+        @cache_response(ttl=60)
+        async def handler(a):
+            calls.append(a)
+            return {"a": a}
+
+        assert await handler(1) == {"a": 1}
+        # another worker: no local state, only the same Redis
+        cache_module._cache_backend_instance = None
+        assert await handler(1) == {"a": 1}
+        assert calls == [1]
+
+    async def test_plain_def_handler_runs_off_the_event_loop(self, redis_backend):
+        import threading
+
+        seen = []
+
+        @cache_response(ttl=60)
+        def handler():
+            seen.append(threading.current_thread())
+            return {"ok": True}
+
+        assert await handler() == {"ok": True}
+        assert await handler() == {"ok": True}
+        assert len(seen) == 1
+        assert seen[0] is not threading.main_thread()
+
+    async def test_plain_def_handler_without_cache(self, monkeypatch):
+        monkeypatch.setenv("SWI_METSERVICES_CACHE_DISABLED", "true")
+
+        @cache_response(ttl=60)
+        def handler(x):
+            return x * 2
+
+        assert await handler(4) == 8
+
+    def test_redis_is_retried_after_an_unreachable_start(self, monkeypatch):
+        from tests.unit.fake_redis import FakeRedis
+
+        monkeypatch.delenv("SWI_METSERVICES_CACHE_DISABLED", raising=False)
+        monkeypatch.setenv("SWI_METSERVICES_REDIS_HOST", "redis")
+        monkeypatch.setenv("SWI_METSERVICES_REDIS_PORT", "6379")
+        up = {"value": False}
+        fake = FakeRedis()
+
+        def factory(**kw):
+            if not up["value"]:
+                raise ConnectionError("down")
+            return fake
+
+        monkeypatch.setattr(cache_module.redis, "Redis", factory)
+        assert isinstance(get_cache_backend(), MemoryCache)
+        up["value"] = True
+        assert isinstance(get_cache_backend(), MemoryCache)  # not retried yet
+        cache_module._redis_retry_at = 1e-9  # the retry delay has passed
+        assert get_cache_backend() is fake

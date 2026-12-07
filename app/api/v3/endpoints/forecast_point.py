@@ -7,6 +7,7 @@ from app.api.v3.endpoints.forecast_model.sounding import (
 )
 from app.utils.timeseries_formater import format_xarray_to_timeseries
 from app.utils.error import handle_processing_error
+from app.utils.thredds_guard import ThreddsError
 
 from app.models.sounding import Sounding
 from app.models.forecast import (
@@ -25,6 +26,9 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 
 router = APIRouter()
+
+# The handlers that read THREDDS are plain `def`, not `async def`: cache_response runs them
+# in the threadpool, so a slow or hanging read never blocks the event loop (and /health).
 
 
 FORECAST_MODELS = {"aa": ModelAromeArctic}
@@ -75,6 +79,8 @@ def _resolve_forecast_dataset(
             ds = model_cls.get_profile(variable=variables)
     except ValueError as ve:
         handle_processing_error(ve, status_code=400, details=str(ve))
+    except ThreddsError as te:
+        handle_processing_error(te, status_code=te.status_code, details=te.public)
     except Exception as e:
         handle_processing_error(
             e, status_code=500, details="Error fetching forecast data"
@@ -163,7 +169,7 @@ def _parse_utc(value: str, name: str) -> datetime:
 
 @router.get("/{model}/surface/timeseries")
 @cache_response(ttl=600)  # Cache for 10 minutes
-async def get_forecast_timeseries(
+def get_forecast_timeseries(
     model: str,
     variables: list[str] = Query(..., description="Variables to retrieve"),
     lat: float = Query(..., description="Latitude of the location"),
@@ -197,6 +203,8 @@ async def get_forecast_timeseries(
         )
     except ValueError as ve:
         handle_processing_error(ve, status_code=400, details=str(ve))
+    except ThreddsError as te:
+        handle_processing_error(te, status_code=te.status_code, details=te.public)
     except Exception as e:
         handle_processing_error(
             e, status_code=500, details="Error fetching forecast data"
@@ -212,7 +220,7 @@ async def get_forecast_timeseries(
 
 @router.get("/{model}/sounding", response_model=Sounding)
 @cache_response(ttl=600)  # Cache for 10 minutes
-async def get_forecast_sounding(
+def get_forecast_sounding(
     model: str,
     lat: float = Query(..., description="Latitude of the location"),
     lon: float = Query(..., description="Longitude of the location"),
@@ -234,6 +242,8 @@ async def get_forecast_sounding(
         ds = model_cls.get_sounding(variable=list(SOUNDING_VARIABLES))
     except ValueError as ve:
         handle_processing_error(ve, status_code=400, details=str(ve))
+    except ThreddsError as te:
+        handle_processing_error(te, status_code=te.status_code, details=te.public)
     except Exception as e:
         handle_processing_error(
             e, status_code=500, details="Error fetching forecast data"
@@ -246,7 +256,10 @@ async def get_forecast_sounding(
         )
 
     # The requested frame is ready: read the neighbouring steps while the user looks at it.
-    model_cls.prefetch_sounding(variable=list(SOUNDING_VARIABLES))
+    try:
+        model_cls.prefetch_sounding(variable=list(SOUNDING_VARIABLES))
+    except Exception as e:  # the frame is in hand: a prefetch problem is not the answer
+        logger.warning(f"Could not start the prefetch: {e}")
 
     sounding_id = "forecast_{model}_sounding_{lat:.0f}_{lon:.0f}".format(
         model=model, lat=lat * 1e4, lon=lon * 1e4
@@ -256,7 +269,7 @@ async def get_forecast_sounding(
 
 @router.get("/{model}/{ftype}")
 @cache_response(ttl=600)  # Cache for 10 minutes
-async def get_forecast_data(
+def get_forecast_data(
     model: str,
     ftype: str,
     variables: list[str] = Query(..., description="Variables to retrieve"),
@@ -282,7 +295,7 @@ async def get_forecast_data(
 
 @router.get("/{model}/{ftype}/nc")
 @cache_response(ttl=600)  # Cache for 10 minutes
-async def get_forecast_data_netcdf(
+def get_forecast_data_netcdf(
     model: str,
     ftype: str,
     variables: list[str] = Query(..., description="Variables to retrieve"),

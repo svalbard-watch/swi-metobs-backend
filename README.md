@@ -51,6 +51,20 @@ The spheres functionality can be configured using environment variables:
 - Each project's sphere list (for Svalbox: already deduplicated and credited) is also stored for 1 hour in the shared cache (Redis when `SWI_METSERVICES_REDIS_HOST`/`PORT` are set, in-memory otherwise), and Zenodo records for 24 hours, so workers and nodes do not each refetch them
 - The spheres are loaded in the background when the server starts, so the first request does not wait for the providers
 
+**Forecast data (AROME Arctic on THREDDS):**
+
+THREDDS allows one connection per client. Each replica (container) keeps to one connection at a time, shared by all its uvicorn workers through a Redis lock keyed by the replica (with a TTL, released only by its owner). Replicas do not wait for each other. Without Redis the lock is local to each worker process, so run a single worker per replica. Frames read from THREDDS (and the time axis) are stored in the shared cache, keyed by model run, so any worker or replica serves them without a new read. Every THREDDS read has a deadline; after a timeout the request answers 504 (503 while the connection is busy or recently failed) and the next request reopens the dataset. The forecast routes never block the event loop.
+
+- `SWI_METSERVICES_REDIS_HOST` / `SWI_METSERVICES_REDIS_PORT` / `SWI_METSERVICES_REDIS_PWD`: the Redis used for the cache and the lock (unset: in-memory cache and process-local lock).
+- `SWI_THREDDS_REPLICA_ID` (default: `HOSTNAME`): identity of the replica in the lock key. Set it if several replicas share a hostname.
+- `SWI_THREDDS_OPEN_TIMEOUT` (default `60`): seconds allowed for opening the dataset (it also loads the grid; a cold open took 10 s or more when checked).
+- `SWI_THREDDS_TIMEOUT` (default `25`): seconds allowed for one subset read.
+- `SWI_THREDDS_LOCK_WAIT` (default `30`): seconds a request waits for the connection before answering 503.
+- `SWI_THREDDS_FAILURE_COOLDOWN` (default `10`): seconds during which requests fail fast after a timeout.
+- `SWI_THREDDS_FRAME_TTL` (default `7200`) and `SWI_THREDDS_META_TTL` (default `600`): seconds a cached frame, and the cached model run and time axis, are kept.
+
+Example: `docker run -d --name redis redis:7-alpine`, then start the API with `SWI_METSERVICES_REDIS_HOST=redis SWI_METSERVICES_REDIS_PORT=6379`.
+
 **Legal documents and project information (served from GitHub through a cache):**
 
 The privacy policy, the terms of service and the About-panel data (contributors, references, release) are fetched from GitHub by the server, so that visitors never contact GitHub and their IP address stays with the operator.

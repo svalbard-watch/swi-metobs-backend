@@ -1,5 +1,7 @@
 from typing import List
+import hashlib
 import threading
+import time as _time
 import atexit
 from contextlib import contextmanager
 from functools import lru_cache
@@ -12,6 +14,20 @@ from app.api.v3.endpoints.forecast_model.model import (
     update_history,
 )
 from app.models.stations import StationTimeseries
+from app.utils.cache import shared_cache_get, shared_cache_set
+from app.utils.dataset_codec import decode_dataset, encode_dataset
+from app.utils.thredds_guard import (
+    Lease,
+    ThreddsBusy,
+    ThreddsError,
+    ThreddsTimeout,
+    acquire_lease,
+    float_env,
+    get_slot,
+    open_timeout,
+    read_timeout,
+    run_with_deadline,
+)
 
 from metpy.calc import (
     relative_humidity_from_specific_humidity,
@@ -26,6 +42,11 @@ from datetime import datetime, timedelta
 import numpy as np
 
 from loguru import logger
+
+
+# Shared cache (Redis when configured), common to every replica and worker.
+META_KEY = "swi:thredds:aa:meta"
+FRAME_PREFIX = "swi:thredds:aa:frame"
 
 
 class ModelAromeArctic(WeatherModel):
@@ -397,6 +418,17 @@ class ModelAromeArctic(WeatherModel):
 
 
 class ModelAromeArcticConnector:
+    """The single reader of the AROME Arctic dataset on THREDDS.
+
+    Guarantees, for the whole replica (all uvicorn workers):
+    - one THREDDS connection at a time (see app.utils.thredds_guard);
+    - every open/read has a deadline (SWI_THREDDS_TIMEOUT). OPeNDAP through netCDF4 cannot
+      be interrupted, so a read past its deadline runs in an abandoned thread that keeps
+      the lock until it ends or the lock TTL expires; the dataset handle is dropped so the
+      next request reopens it, and requests fail fast with 503/504 for a short cooldown.
+    - frames already read, by any worker or replica, come from the shared cache first.
+    """
+
     _instance = None
     # RLock (not Lock): close() acquires the lock but is also called from
     # _check_inactivity(), which always runs with the lock already held by
@@ -414,6 +446,12 @@ class ModelAromeArcticConnector:
     _foreground = 0
     _idle = threading.Condition()
     _times: np.ndarray | None = None
+    # Identifies the model run of the open dataset; part of every shared cache key.
+    _run: str | None = None
+    # The lease of the connection in use (None between uses), and the end of the
+    # cooldown that follows a timeout.
+    _lease: Lease | None = None
+    _unavailable_until = 0.0
 
     def __new__(cls):
         if not cls._instance:
@@ -467,14 +505,98 @@ class ModelAromeArcticConnector:
             )
             self.close()
 
+    ####################################################################
+    # Connection, deadlines and recovery
+
+    @contextmanager
+    def _connection(self):
+        """Hold the replica's THREDDS connection for the duration of the block.
+
+        Re-entrant. On a timeout or an unexpected error the dataset handle is dropped so
+        the next request reopens it; after a timeout requests fail fast for a moment.
+        """
+        with self._lock:
+            if self._lease is not None:
+                yield self._lease
+                return
+            if _time.monotonic() < self._unavailable_until:
+                raise ThreddsBusy("THREDDS recently timed out")
+            lease = acquire_lease()
+            self._lease = lease
+            try:
+                yield lease
+            except ThreddsTimeout:
+                logger.error("THREDDS read timed out, resetting the dataset handle")
+                self._unavailable_until = _time.monotonic() + float_env(
+                    "SWI_THREDDS_FAILURE_COOLDOWN", 10.0
+                )
+                self._reset()
+                raise
+            except (ValueError, ThreddsError):
+                raise  # a refused request, not a broken connection
+            except Exception:
+                logger.exception("THREDDS read failed, resetting the dataset handle")
+                self._reset()
+                raise
+            finally:
+                self._lease = None
+                if not lease.abandoned:
+                    lease.release()
+
+    def _call(self, fn, timeout: float | None = None):
+        """Run a blocking THREDDS call under the lease, with a deadline."""
+        return run_with_deadline(
+            self._lease, fn, read_timeout() if timeout is None else timeout
+        )
+
+    @staticmethod
+    def _close_dataset(ds, wait: float) -> None:
+        """Close a dataset without letting a hung connection block the caller."""
+
+        def close():
+            try:
+                ds.close()
+            except Exception as error:
+                logger.warning(f"Closing the THREDDS dataset failed: {error}")
+
+        thread = threading.Thread(target=close, daemon=True, name="thredds-close")
+        thread.start()
+        thread.join(wait)
+
+    def _reset(self):
+        """Forget the dataset so the next read opens a fresh one."""
+        with self._lock:
+            ds, self.ds, self._times, self._run = self.ds, None, None, None
+        if ds is not None:
+            self._close_dataset(ds, wait=0)
+
     def _open_dataset(self):
+        """Open the dataset if needed. Call within _connection()."""
         if self.ds is None:
             logger.info("Opening ModelAromeArcticConnector dataset...")
-            self.ds = xr.open_dataset(self.__endpoint__)
-            self._times = self.ds["time"].values
-            if self.ds_grid is None:
+            need_grid = self.ds_grid is None
+
+            def open_all():
+                ds = xr.open_dataset(self.__endpoint__)
+                try:
+                    times = ds["time"].values
+                    grid = ds[["x", "y"]].load() if need_grid else None
+                except BaseException:
+                    ds.close()
+                    raise
+                return ds, times, grid
+
+            ds, times, grid = self._call(open_all, open_timeout())
+            self.ds, self._times = ds, times
+            self._run = f"{times[0]}"
+            if grid is not None:
                 logger.info("Getting Static Fields")
-                self.ds_grid = self.ds[["x", "y"]].load()
+                self.ds_grid = grid
+            shared_cache_set(
+                META_KEY,
+                {"run": self._run, "times": [str(t) for t in times]},
+                int(float_env("SWI_THREDDS_META_TTL", 600)),
+            )
             # Subsets cached from a previous dataset generation (e.g. before
             # an inactivity close) may no longer reflect the newly opened
             # "latest" model run, so drop them.
@@ -484,22 +606,81 @@ class ModelAromeArcticConnector:
         self._last_used = datetime.now()
         self._restart_inactivity_timer()
 
+    ####################################################################
+    # Shared frame cache (all workers and replicas, keyed by model run)
+
+    @staticmethod
+    def _shared_meta() -> tuple[str, np.ndarray] | None:
+        meta = shared_cache_get(META_KEY)
+        if not meta:
+            return None
+        try:
+            return meta["run"], np.array(meta["times"], dtype="datetime64[ns]")
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def _frame_key(self, kind: str, x: float, y: float, when: str, variables):
+        run = self._run
+        if run is None:
+            meta = self._shared_meta()
+            run = meta[0] if meta else None
+        if run is None:
+            return None
+        names = ",".join(sorted(variables))
+        digest = hashlib.sha1(names.encode()).hexdigest()[:16]
+        return f"{FRAME_PREFIX}:{run}:{kind}:{x:.1f}:{y:.1f}:{when}:{digest}"
+
+    def _shared_frame(self, key: str | None) -> xr.Dataset | None:
+        text = shared_cache_get(key) if key else None
+        if not text:
+            return None
+        try:
+            return decode_dataset(text)
+        except ValueError as error:
+            logger.warning(f"Ignoring an unreadable cached frame: {error}")
+            return None
+
+    def _store_frame(self, key: str | None, ds: xr.Dataset) -> None:
+        if key is None or self._run is None:
+            return
+        try:
+            shared_cache_set(
+                key, encode_dataset(ds), int(float_env("SWI_THREDDS_FRAME_TTL", 7200))
+            )
+        except ValueError as error:
+            logger.warning(f"Frame not cached: {error}")
+
+    ####################################################################
+    # Reads
+
     @lru_cache(maxsize=128)
     def get_subset(
         self, x: float, y: float, time: datetime, variables: frozenset[str]
     ) -> xr.Dataset:
-        variables_key = list(variables)
-        with self._lock:
+        key = self._frame_key("point", x, y, time.isoformat(), variables)
+        if (frame := self._shared_frame(key)) is not None:
+            return frame
+        with self._connection():
+            # another worker may have read it while this one waited for the connection
+            if (frame := self._shared_frame(key)) is not None:
+                return frame
             self._check_inactivity()
             self._open_dataset()
-
             idx_x, idx_y = self.check_grid_index(x, y)
+            ds, names = self.ds, list(variables)
 
-            subset = self.ds.isel(x=idx_x, y=idx_y).sel(time=time, method="nearest")[
-                variables_key
-            ]
+            subset = self._call(
+                lambda: (
+                    ds.isel(x=idx_x, y=idx_y)
+                    .sel(time=time, method="nearest")[names]
+                    .load()
+                )
+            )
             self._last_used = datetime.now()
-            return subset.load()
+        self._store_frame(
+            self._frame_key("point", x, y, time.isoformat(), variables), subset
+        )
+        return subset
 
     @lru_cache(maxsize=128)
     def get_subset_range(
@@ -511,24 +692,37 @@ class ModelAromeArcticConnector:
         variables: frozenset[str],
     ) -> xr.Dataset:
         """Every time step from start to end at one grid point: a single OPeNDAP read."""
-        with self._lock:
+        when = f"{start.isoformat()}..{end.isoformat()}"
+        key = self._frame_key("range", x, y, when, variables)
+        if (frame := self._shared_frame(key)) is not None:
+            return frame
+        with self._connection():
+            if (frame := self._shared_frame(key)) is not None:
+                return frame
             self._check_inactivity()
             self._open_dataset()
-
             idx_x, idx_y = self.check_grid_index(x, y)
+            ds, names = self.ds, list(variables)
 
-            subset = self.ds.isel(x=idx_x, y=idx_y).sel(time=slice(start, end))[
-                list(variables)
-            ]
+            subset = self._call(
+                lambda: (
+                    ds.isel(x=idx_x, y=idx_y).sel(time=slice(start, end))[names].load()
+                )
+            )
             self._last_used = datetime.now()
-            return subset.load()
+        self._store_frame(self._frame_key("range", x, y, when, variables), subset)
+        return subset
 
     def _time_steps(self) -> np.ndarray:
         """The forecast steps. Once known they are read without the lock, so a request for a
-        step that is already cached never waits behind a read in progress."""
+        step that is already cached never waits behind a read in progress. When this worker
+        has not opened the dataset, another worker's copy of the time axis is used."""
         times = self._times
         if times is None:
-            with self._lock:
+            meta = self._shared_meta()
+            if meta is not None:
+                return meta[1]
+            with self._connection():
                 self._open_dataset()
                 times = self._times
         return times
@@ -541,15 +735,38 @@ class ModelAromeArcticConnector:
 
     @contextmanager
     def foreground(self):
-        """Mark a request someone is waiting for; prefetching pauses until it is done."""
+        """Mark a request someone is waiting for; prefetching pauses until it is done.
+
+        The other workers of the replica are told through the slot, so their prefetching
+        pauses too.
+        """
         with self._idle:
             self._foreground += 1
+        slot = None
+        try:
+            slot = get_slot()
+            slot.foreground_enter()
+        except Exception as error:
+            slot = None
+            logger.debug(f"Foreground mark not shared with the other workers: {error}")
         try:
             yield
         finally:
             with self._idle:
                 self._foreground -= 1
                 self._idle.notify_all()
+            if slot is not None:
+                try:
+                    slot.foreground_exit()
+                except Exception as error:
+                    logger.debug(f"Foreground mark not cleared: {error}")
+
+    @staticmethod
+    def _other_worker_foreground() -> bool:
+        try:
+            return get_slot().foreground_active()
+        except Exception:
+            return False
 
     def prefetch_around(
         self,
@@ -561,9 +778,10 @@ class ModelAromeArcticConnector:
     ) -> threading.Thread:
         """Read the steps around `time` in the background, nearest first, one at a time.
 
-        THREDDS asks clients for one connection at a time: the reads share the connector
-        lock, and each waits while a foreground request is running. A later call, for
-        another point or time, takes over and the older one stops at its next step.
+        THREDDS asks clients for one connection at a time: the reads share the replica's
+        connection lock, and each waits while a foreground request is running (in this
+        worker or another one of the replica). A later call, for another point or time,
+        takes over and the older one stops at its next step.
         """
         steps = self.PREFETCH_STEPS if steps is None else steps
         times = self._time_steps()
@@ -581,6 +799,11 @@ class ModelAromeArcticConnector:
             for step in wanted:
                 with self._idle:
                     self._idle.wait_for(lambda: self._foreground == 0)
+                while (
+                    generation == self._prefetch_generation
+                    and self._other_worker_foreground()
+                ):
+                    _time.sleep(0.25)
                 if generation != self._prefetch_generation:
                     return
                 try:
@@ -590,6 +813,9 @@ class ModelAromeArcticConnector:
                         time=step.astype("datetime64[ms]").astype(datetime),
                         variables=variables,
                     )
+                except ThreddsError as error:  # THREDDS is down or busy: stop here
+                    logger.warning(f"Prefetch stopped: {error}")
+                    return
                 except Exception as error:  # a failed read must not kill the others
                     logger.warning(f"Prefetch of {step} failed: {error}")
 
@@ -632,7 +858,10 @@ class ModelAromeArcticConnector:
         with self._lock:
             if hasattr(self, "_timer"):
                 self._timer.cancel()
-            if hasattr(self, "ds") and self.ds is not None:
-                self.ds.close()
-                self.ds = None
+            ds = getattr(self, "ds", None)
+            self.ds = None
             self._times = None
+            self._run = None
+        if ds is not None:
+            # A hung connection must not keep the lock (or the timer thread) for ever.
+            self._close_dataset(ds, wait=2.0)

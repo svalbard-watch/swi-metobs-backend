@@ -107,7 +107,7 @@ class TestForecastPointAdditionalCoverage:
                     assert isinstance(data["timeseries"], list)
                 else:
                     # Acceptable error codes for this test context
-                    assert response.status_code in [400, 404, 500]
+                    assert response.status_code in [400, 404, 500, 503, 504]
 
     async def test_get_forecast_data_edge_coordinates(self, client):
         """Test forecast data with edge coordinate values."""
@@ -136,7 +136,7 @@ class TestForecastPointAdditionalCoverage:
             )
 
             # Should handle gracefully (may return error if out of bounds)
-            assert response.status_code in [200, 400, 404, 500]
+            assert response.status_code in [200, 400, 404, 500, 503, 504]
 
     async def test_get_forecast_data_netcdf_error_handling(self, client):
         """Test NetCDF endpoint error handling."""
@@ -164,4 +164,4 @@ class TestForecastPointAdditionalCoverage:
             )
 
             # Should return error for invalid variable
-            assert response.status_code in [400, 404, 500]
+            assert response.status_code in [400, 404, 500, 503, 504]
