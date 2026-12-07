@@ -186,6 +186,7 @@ class TestSphereEndpoints:
             assert "id" in link
             assert "gps" in link
 
+    @pytest.mark.live
     def test_sphere_endpoints_with_real_data(self):
         """Test sphere endpoints with real data loaded."""
         # Clear our test data to test with real data

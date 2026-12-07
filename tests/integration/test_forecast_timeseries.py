@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 
 
+@pytest.mark.live
 class TestForecastTimeseriesEndpoint:
     """The time-series endpoint against the latest AROME-Arctic run on THREDDS."""
 
