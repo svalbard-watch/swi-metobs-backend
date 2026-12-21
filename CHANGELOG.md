@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.6.5](https://github.com/svalbard-watch/swi-metobs-backend/compare/3.6.4...3.6.5) (2026-12-21)
+
+
+### Bug Fixes
+
+* **docker:** rebuild the image for OS security fixes ([311288f](https://github.com/svalbard-watch/swi-metobs-backend/commit/311288f6f140a9fb165ac03d0f4150aea7e18dc1))
+* **docker:** rebuild the image for OS security fixes ([a1698b2](https://github.com/svalbard-watch/swi-metobs-backend/commit/a1698b260163dfb3317003776da0ad9fd3d836ea))
+
 ## [3.6.4](https://github.com/svalbard-watch/swi-metobs-backend/compare/3.6.3...3.6.4) (2026-12-14)
 
 
