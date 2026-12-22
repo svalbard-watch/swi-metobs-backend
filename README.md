@@ -39,6 +39,9 @@ A backend service for meteorological observations, serving as the public data AP
 
 ## Configuration
 
+**Logging:**
+- `LOG_LEVEL` (default `INFO`): the lowest level written to the log (`TRACE`, `DEBUG`, `INFO`, `SUCCESS`, `WARNING`, `ERROR`, `CRITICAL`, any case). An unknown value logs from `INFO` up and warns once at start-up. `DEBUG` writes several lines per data point of every forecast request: use it only while investigating.
+
 The spheres functionality can be configured using environment variables:
 
 **Sphere Data Sources:**
