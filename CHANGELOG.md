@@ -1,5 +1,21 @@
 # Changelog
 
+## [3.6.6](https://github.com/svalbard-watch/swi-metobs-backend/compare/3.6.5...3.6.6) (2026-12-22)
+
+
+### Bug Fixes
+
+* **deps:** bump googleapis/release-please-action ([#93](https://github.com/svalbard-watch/swi-metobs-backend/issues/93)) ([7634ca7](https://github.com/svalbard-watch/swi-metobs-backend/commit/7634ca7cb080248ab6773aff180c54707812d54b))
+* **logging:** read the log level from LOG_LEVEL, INFO by default ([6dbdfd0](https://github.com/svalbard-watch/swi-metobs-backend/commit/6dbdfd03b027a1dbfe466f4f2a7f45008e839057))
+* **logging:** read the log level from LOG_LEVEL, INFO by default ([bb95ba5](https://github.com/svalbard-watch/swi-metobs-backend/commit/bb95ba57f7aaaade9ddef6aa4f30c43746fc6971)), refs [#87](https://github.com/svalbard-watch/swi-metobs-backend/issues/87)
+* **security:** CORS without credentials, read-only methods ([415c340](https://github.com/svalbard-watch/swi-metobs-backend/commit/415c340e2bb80fe90aceaa2703933618c7cfc05d))
+* **security:** CORS without credentials, read-only methods ([4f898a8](https://github.com/svalbard-watch/swi-metobs-backend/commit/4f898a82978682de25cab428dd0013b9d84d5a47)), refs [#97](https://github.com/svalbard-watch/swi-metobs-backend/issues/97)
+
+
+### Performance Improvements
+
+* **forecast:** format the per-point debug messages only at DEBUG ([cd85dae](https://github.com/svalbard-watch/swi-metobs-backend/commit/cd85daebc79d87ae697ee3ab498218fa6fa02740))
+
 ## [3.6.5](https://github.com/svalbard-watch/swi-metobs-backend/compare/3.6.4...3.6.5) (2026-12-21)
 
 
