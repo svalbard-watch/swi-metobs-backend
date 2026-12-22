@@ -21,7 +21,10 @@ def format_xarray_to_timeseries(
     ts = []
 
     logger.debug(
-        f"{ds.dims} dimensions found in dataset. {ds.data_vars} variables found. {ds.z.dims[0] if 'z' in ds else 'No z dimension'} z dimension found."
+        "{} dimensions found in dataset. {} variables found. {} z dimension found.",
+        ds.dims,
+        ds.data_vars,
+        ds.z.dims[0] if "z" in ds else "No z dimension",
     )
 
     if "time" in ds.dims and "z" in ds:
@@ -47,7 +50,11 @@ def format_xarray_to_timeseries(
 
     for t, cz in iterable_dims:
         logger.debug(
-            f"type(t): {type(t)} value of t: {t}, type(cz): {type(cz)} value of cz: {cz}"
+            "type(t): {} value of t: {}, type(cz): {} value of cz: {}",
+            type(t),
+            t,
+            type(cz),
+            cz,
         )
         data_point = {
             "timestamp": pd.to_datetime(t),
@@ -64,7 +71,11 @@ def format_xarray_to_timeseries(
 
         for var in ds_sel.data_vars:
             logger.debug(
-                f"Processing variable '{var}' for time '{t}' and z '{cz}' value is {ds_sel[var].values}"
+                "Processing variable '{}' for time '{}' and z '{}' value is {}",
+                var,
+                t,
+                cz,
+                ds_sel[var].values,
             )
             data_point[var] = round(float(ds_sel[var].values), 3)
 

@@ -6,10 +6,14 @@ from app.api.v3.endpoints.spheres import warm_up as warm_up_spheres
 from app.api.v3.router import api_router
 from app.api.health import router as health_router
 from app.utils.github_proxy import refresh_loop
+from app.utils.logging_config import configure_logging
 from app.version import VERSION
 from fastapi.middleware.cors import CORSMiddleware
 import asyncio
 import os
+
+# Before the API serves anything: loguru on its own logs from DEBUG up.
+configure_logging()
 
 
 @asynccontextmanager
