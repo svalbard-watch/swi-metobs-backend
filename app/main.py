@@ -5,6 +5,7 @@ from app.api.v3.endpoints.project import refresh_project
 from app.api.v3.endpoints.spheres import warm_up as warm_up_spheres
 from app.api.v3.router import api_router
 from app.api.health import router as health_router
+from app.utils.cors import cors_options
 from app.utils.github_proxy import refresh_loop
 from app.version import VERSION
 from fastapi.middleware.cors import CORSMiddleware
@@ -32,16 +33,8 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="SWI MetObs API", version=VERSION, lifespan=lifespan)
 
-# Read the environment variable for allowed origins
-allowed_origins = os.getenv("CORS_ALLOWED_ORIGINS", "").split(",")
-
-# Configure CORS
 app.add_middleware(
-    CORSMiddleware,
-    allow_origins=allowed_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    CORSMiddleware, **cors_options(os.getenv("CORS_ALLOWED_ORIGINS", ""))
 )
 
 # Add health endpoints (not versioned)
