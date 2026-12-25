@@ -7,10 +7,14 @@ from datetime import datetime
 import numpy as np
 import pytest
 import xarray as xr
+from pyproj import CRS, Transformer
 
 import app.api.v3.endpoints.forecast_model.model_aa as model_aa
 import app.utils.cache as cache_module
-from app.api.v3.endpoints.forecast_model.model_aa import ModelAromeArcticConnector
+from app.api.v3.endpoints.forecast_model.model_aa import (
+    ModelAromeArctic,
+    ModelAromeArcticConnector,
+)
 from app.utils import thredds_guard as guard
 from app.utils.thredds_guard import ThreddsBusy, ThreddsTimeout
 from tests.unit.fake_redis import FakeRedis
@@ -138,6 +142,27 @@ class TestSharedFrames:
         second = connector.get_subset_range(**args)
         assert thredds.opens == 1
         assert first.sizes["time"] == second.sizes["time"] == 2
+
+    def test_points_of_one_grid_cell_share_a_frame(self, connector):
+        """The key holds the grid point, not the requested one: a click 1 km away does not
+        read the upstream again."""
+        to_degrees = Transformer.from_crs(
+            CRS.from_proj4(ModelAromeArctic.projection["proj4"]), 4326, always_xy=True
+        )
+        connector._run = "run"
+
+        def key(x, y):
+            lon, lat = to_degrees.transform(x, y)
+            model = ModelAromeArctic(longitude=lon, latitude=lat, time=STEP)
+            return connector._frame_key("point", model.x, model.y, "step", VARIABLES)
+
+        center = ModelAromeArctic(longitude=15.6261, latitude=78.2232, time=STEP)
+        x, y = center.x, center.y
+        nearby = {
+            key(x + dx, y + dy) for dx in (-1000, 0, 1000) for dy in (-1000, 1000)
+        }
+        assert nearby == {key(x, y)}
+        assert key(x + 2500, y) != key(x, y)
 
     def test_a_new_model_run_does_not_see_frames_of_the_old_one(
         self, connector, thredds, redis_backend
