@@ -86,6 +86,8 @@ def get_cache_backend() -> Optional[Union[redis.Redis, MemoryCache]]:
     # Try to configure Redis
     redis_host = os.getenv("SWI_METSERVICES_REDIS_HOST")
     redis_port = os.getenv("SWI_METSERVICES_REDIS_PORT")
+    # Optional: without a user name, the password is the one of Redis' `default` user
+    redis_username = os.getenv("SWI_METSERVICES_REDIS_USERNAME") or None
     redis_pwd = os.getenv("SWI_METSERVICES_REDIS_PWD")
 
     if redis_host and redis_port:
@@ -94,6 +96,7 @@ def get_cache_backend() -> Optional[Union[redis.Redis, MemoryCache]]:
             redis_client = redis.Redis(
                 host=redis_host,
                 port=port,
+                username=redis_username,
                 password=redis_pwd,
                 decode_responses=True,
                 socket_timeout=5,
