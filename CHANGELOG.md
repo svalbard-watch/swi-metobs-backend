@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.6.7](https://github.com/svalbard-watch/swi-metobs-backend/compare/3.6.6...3.6.7) (2026-12-28)
+
+
+### Bug Fixes
+
+* **deps:** bump the weekly-deps group with 2 updates ([#102](https://github.com/svalbard-watch/swi-metobs-backend/issues/102)) ([2e824c8](https://github.com/svalbard-watch/swi-metobs-backend/commit/2e824c82b5cef27ce13a16c26ca3a27c1d998d67))
+
 ## [3.6.6](https://github.com/svalbard-watch/swi-metobs-backend/compare/3.6.5...3.6.6) (2026-12-22)
 
 
