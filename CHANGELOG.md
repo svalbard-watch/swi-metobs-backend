@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.7.0](https://github.com/svalbard-watch/swi-metobs-backend/compare/3.6.7...3.7.0) (2026-12-29)
+
+
+### Features
+
+* **cache:** optional Redis user name ([0882d60](https://github.com/svalbard-watch/swi-metobs-backend/commit/0882d60442778840af9aae7504f90cfad15f13ff))
+
 ## [3.6.7](https://github.com/svalbard-watch/swi-metobs-backend/compare/3.6.6...3.6.7) (2026-12-28)
 
 
