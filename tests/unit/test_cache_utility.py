@@ -172,6 +172,25 @@ class TestCacheBackendSelection:
         del os.environ["SWI_METSERVICES_REDIS_HOST"]
         del os.environ["SWI_METSERVICES_REDIS_PORT"]
 
+    @pytest.mark.parametrize(
+        ("value", "username"), [(None, None), ("", None), ("metobs", "metobs")]
+    )
+    @patch("app.utils.cache.redis.Redis")
+    def test_redis_username_is_optional(self, mock_redis, monkeypatch, value, username):
+        """Unset or empty, the client logs in as Redis' default user, as before."""
+        monkeypatch.setenv("SWI_METSERVICES_CACHE_DISABLED", "false")
+        monkeypatch.setenv("SWI_METSERVICES_REDIS_HOST", "localhost")
+        monkeypatch.setenv("SWI_METSERVICES_REDIS_PORT", "6379")
+        monkeypatch.setenv("SWI_METSERVICES_REDIS_PWD", "secret")
+        monkeypatch.delenv("SWI_METSERVICES_REDIS_USERNAME", raising=False)
+        if value is not None:
+            monkeypatch.setenv("SWI_METSERVICES_REDIS_USERNAME", value)
+
+        get_cache_backend()
+
+        assert mock_redis.call_args.kwargs["username"] == username
+        assert mock_redis.call_args.kwargs["password"] == "secret"
+
     @patch("app.utils.cache.redis.Redis")
     def test_redis_client_reused_across_calls(self, mock_redis):
         """Test that a successfully connected Redis client is reused, not recreated/re-pinged."""
